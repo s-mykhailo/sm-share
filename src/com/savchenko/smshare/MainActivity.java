@@ -26,12 +26,16 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.ScrollView;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -41,17 +45,36 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-public class MainActivity extends Activity {
+/**
+ * "Pulse / Glass Drift" UI, built programmatically (no XML layouts, no AndroidX), per the
+ * approved concept at UI-STYLE.md. Transfer logic (Share/Direct/Bt/Receiver/NdefHceService)
+ * is untouched; this class only owns presentation + wiring user taps to that logic.
+ */
+public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private static final int PICK_FILE = 1;
     private static final String APK_MIME = "application/vnd.android.package-archive";
+    private static final int REQ_PERM = 2, REQ_BT = 3, REQ_DISC = 4, REQ_INSTALL_PERM = 5;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView fileTv, statusTv, hintTv;
-    private Button stopBtn, nfcBtn, btBtn, fastBtn, btRecvBtn;
-    private static final int REQ_PERM = 2, REQ_BT = 3, REQ_DISC = 4;
-    private int pendingBt;
     private NfcAdapter nfc;
+    private int pendingBt;
+    private Palette palette;
+
+    // views
+    private BgView bg;
+    private FrameLayout root, activeOverlayHost;
+    private LinearLayout track, thumbsGrid, modesList, recvList, homePane, recvPane;
+    private TextView thumbSingle, modeDesc[] = new TextView[3];
+    private View dotLocal, dotDirect, dotBt;
+    private View tabHome, tabReceive, fab;
+    private SettingsView settings;
+    private ActiveMode activeLocal, activeDirect, activeBt;
+    private int screenW, screenH;
+    private int paneIdx = 0;
+    private float dragStartX, dragCurX;
+    private boolean dragging;
+    private String activeMode; // "local" | "direct" | "bt" | null
 
     @Override
     protected void onCreate(Bundle b) {
@@ -60,8 +83,9 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
         nfc = NfcAdapter.getDefaultAdapter(this);
+        palette = Palette.of(Prefs.accent(this), resolveLight());
         buildUi();
-        Share.listener = text -> ui.post(() -> statusTv.setText(text));
+        Share.listener = text -> ui.post(() -> setActiveMeta(text));
         handleIntent(getIntent());
     }
 
@@ -78,7 +102,9 @@ public class MainActivity extends Activity {
             if (nfc != null) CardEmulation.getInstance(nfc)
                     .setPreferredService(this, new ComponentName(this, NdefHceService.class));
         } catch (Exception ignored) {}
+        bg.start();
         refresh();
+        refreshPermissionRows();
     }
 
     @Override
@@ -87,135 +113,607 @@ public class MainActivity extends Activity {
         try {
             if (nfc != null) CardEmulation.getInstance(nfc).unsetPreferredService(this);
         } catch (Exception ignored) {}
+        bg.stop();
     }
 
-    // ---------- UI ----------
-
-    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
-
-    private Button button(String text, boolean primary) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setAllCaps(false);
-        btn.setTextSize(17);
-        btn.setTextColor(primary ? Color.BLACK : Color.WHITE);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        if (primary) bg.setColor(Color.WHITE);
-        else { bg.setColor(0xFF1C1C1C); bg.setStroke(dp(1), 0xFF3A3A3A); }
-        btn.setBackground(bg);
-        btn.setStateListAnimator(null);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(56));
-        lp.topMargin = dp(12);
-        btn.setLayoutParams(lp);
-        return btn;
+    private boolean resolveLight() {
+        int mode = Prefs.themeMode(this);
+        if (mode == Prefs.MODE_LIGHT) return true;
+        if (mode == Prefs.MODE_DARK) return false;
+        int flags = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return flags != android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private TextView text(float size, int color) {
+    private int dp(int v) { return Gfx.dp(this, v); }
+
+    // ---------- UI build ----------
+
+    private void buildUi() {
+        root = new FrameLayout(this);
+
+        bg = new BgView(this);
+        bg.setPalette(palette);
+        bg.setMatrixOn(Prefs.matrixOn(this));
+        root.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        FrameLayout content = new FrameLayout(this);
+        root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        FrameLayout paneStack = buildPaneStack();
+        content.addView(paneStack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        FadeView fade = new FadeView(this);
+        fade.setPalette(palette);
+        FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(110));
+        content.addView(fade, fadeLp);
+
+        content.addView(buildTopBar(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        activeOverlayHost = new FrameLayout(this);
+        content.addView(activeOverlayHost, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        activeLocal = buildActiveMode(Icons.LOCAL, "Прикладіть другий пристрій",
+                "Піднесіть телефони одна до одної спинками. NFC передасть посилання, завантаження почнеться автоматично.");
+        activeDirect = buildActiveMode(Icons.DIRECT, "Мережа готова",
+                "Прикладіть другий телефон (SM Share відкритий) — він підключиться сам і збереже файли у Завантаження.");
+        activeBt = buildActiveMode(Icons.BT, "Шукаю пристрій",
+                "Обери пристрій зі списку спарених або поруч — передача почнеться одразу після підтвердження на ньому.");
+
+        content.addView(buildTabBar(), bottomTabBarLp());
+
+        settings = new SettingsView(this, this);
+        content.addView(settings, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        setContentView(root);
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            screenW = root.getWidth();
+            screenH = root.getHeight();
+            if (screenW > 0 && homePane.getLayoutParams().width != screenW) {
+                homePane.getLayoutParams().width = screenW;
+                recvPane.getLayoutParams().width = screenW;
+                homePane.requestLayout();
+                recvPane.requestLayout();
+                track.setTranslationX(-paneIdx * screenW);
+            }
+        });
+        applyPaletteToAll();
+    }
+
+    private FrameLayout.LayoutParams bottomTabBarLp() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
+        lp.gravity = Gravity.BOTTOM;
+        lp.leftMargin = dp(14); lp.rightMargin = dp(14); lp.bottomMargin = dp(26);
+        return lp;
+    }
+
+    private LinearLayout buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), dp(16), dp(16), dp(2));
+
+        TextView brand = new TextView(this);
+        brand.setText("SM Share");
+        brand.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
+        brand.setTextSize(19f);
+        bar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        View settingsBtn = iconBtn(Icons.SETTINGS);
+        settingsBtn.setOnClickListener(v -> openSettings());
+        bar.addView(settingsBtn, dp(32), dp(32));
+        this.topBarBrand = brand;
+        return bar;
+    }
+
+    private TextView topBarBrand;
+
+    private View iconBtn(String icon) {
+        View v = new View(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                setBackground(Gfx.glassCircle(getContext(), palette));
+                int w = getWidth(), h = getHeight(), pad = dp(8);
+                android.graphics.drawable.Drawable d = Icons.drawable(icon, palette.fgDim);
+                d.setBounds(pad, pad, w - pad, h - pad);
+                d.draw(c);
+            }
+        };
+        Gfx.pressScale(v, 0.93f);
+        return v;
+    }
+
+    private FrameLayout buildPaneStack() {
+        FrameLayout stack = new FrameLayout(this);
+        track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+
+        homePane = buildHomePane();
+        recvPane = buildReceivePane();
+        LinearLayout.LayoutParams paneLp = new LinearLayout.LayoutParams(-2, -1);
+        track.addView(homePane, paneLp);
+        track.addView(recvPane, paneLp);
+
+        // track is intentionally wider than its parent (2 full-width panes side by side);
+        // paneStack clips to its own bounds by default, giving the sliding viewport effect.
+        stack.addView(track, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stack.setOnTouchListener(this::onPaneTouch);
+        return stack;
+    }
+
+    private boolean onPaneTouch(View v, MotionEvent e) {
+        int w = v.getWidth();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                dragging = true; dragStartX = dragCurX = e.getRawX();
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (!dragging) return false;
+                dragCurX = e.getRawX();
+                float dx = dragCurX - dragStartX;
+                track.setTranslationX(-paneIdx * w + dx);
+                bg.setTranslationX((-paneIdx * w + dx) * 0.22f);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (!dragging) return false;
+                dragging = false;
+                float moved = dragCurX - dragStartX;
+                if (Math.abs(moved) > w * 0.16f) setPane(moved < 0 ? 1 : 0);
+                else setPane(paneIdx);
+                return true;
+            default: return false;
+        }
+    }
+
+    private void setPane(int idx) {
+        paneIdx = Math.max(0, Math.min(1, idx));
+        int w = track.getWidth() > 0 ? track.getWidth() / 2 : screenW;
+        track.animate().translationX(-paneIdx * w).setDuration(320).setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f)).start();
+        bg.animate().translationX(-paneIdx * w * 0.22f).setDuration(320).setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f)).start();
+        setTabActive(tabHome, paneIdx == 0);
+        setTabActive(tabReceive, paneIdx == 1);
+    }
+
+    private void setTabActive(View tab, boolean active) {
+        TextView label = (TextView) ((LinearLayout) tab).getChildAt(1);
+        label.setTextColor(active ? palette.acc : palette.fgMute);
+        android.graphics.drawable.Drawable icon = ((android.widget.ImageView) ((LinearLayout) tab).getChildAt(0)).getDrawable();
+        Icons.setTint(icon, active ? palette.acc : palette.fgMute);
+        ((android.widget.ImageView) ((LinearLayout) tab).getChildAt(0)).invalidate();
+    }
+
+    // ---------- home pane ----------
+
+    private LinearLayout buildHomePane() {
+        LinearLayout pane = new LinearLayout(this);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        pane.setPadding(dp(16), dp(8), dp(16), dp(96));
+
+        pane.addView(sectionLabel("Файли", dp(4)));
+
+        FrameLayout thumbsWrap = new FrameLayout(this);
+        ScrollView thumbsScroll = new ScrollView(this);
+        thumbsScroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        thumbsGrid = new LinearLayout(this); // simple single-row/column grid via GridLayout below
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(4);
+        thumbSingleGrid = grid;
+        thumbsScroll.addView(grid, new ScrollView.LayoutParams(-1, -2));
+        thumbsWrap.addView(thumbsScroll, new FrameLayout.LayoutParams(-1, dp(104)));
+        pane.addView(thumbsWrap, new LinearLayout.LayoutParams(-1, dp(104)));
+
+        pane.addView(sectionLabel("Як передати", dp(16)));
+
+        modesList = new LinearLayout(this);
+        modesList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams modesLp = new LinearLayout.LayoutParams(-1, -2);
+        modesLp.topMargin = dp(0);
+        modesList.addView(buildModeCard(Icons.LOCAL, "Локальна мережа", "NFC-дотик + Wi-Fi, без налаштувань", 0, "local"));
+        modesList.addView(buildModeCard(Icons.DIRECT, "Wi-Fi Direct", "Найшвидше, 10–30 МБ/с, без роутера", 1, "direct"));
+        modesList.addView(buildModeCard(Icons.BT, "Bluetooth", "Без Wi-Fi, повільніше (~0.2 МБ/с)", 2, "bt"));
+        pane.addView(modesList);
+        return pane;
+    }
+
+    private GridLayout thumbSingleGrid;
+
+    private TextView sectionLabel(String text, int topMargin) {
         TextView t = new TextView(this);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(14);
+        t.setText(text.toUpperCase());
+        t.setTextSize(10.3f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLetterSpacing(0.04f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.topMargin = topMargin; lp.bottomMargin = dp(8);
         t.setLayoutParams(lp);
         return t;
     }
 
-    private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setBackgroundColor(0xFF0B0B0B);
-        root.setPadding(dp(24), dp(24), dp(24), dp(24));
+    private LinearLayout buildModeCard(String icon, String title, String desc, int idx, String key) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(13), dp(11), dp(13), dp(11));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = idx == 0 ? 0 : dp(7);
+        card.setLayoutParams(lp);
 
-        TextView title = text(34, Color.WHITE);
-        title.setText("SM Share");
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(title);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
 
-        fileTv = text(16, 0xFFBDBDBD);
-        root.addView(fileTv);
+        View ic = iconChip(icon);
+        row.addView(ic, dp(28), dp(28));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextSize(12.8f);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(9);
+        row.addView(t, tlp);
 
-        statusTv = text(20, Color.WHITE);
-        statusTv.setTypeface(Typeface.DEFAULT_BOLD);
-        ((LinearLayout.LayoutParams) statusTv.getLayoutParams()).bottomMargin = dp(20);
-        root.addView(statusTv);
+        View dot = new View(this);
+        row.addView(dot, dp(6), dp(6));
+        if (idx == 0) dotLocal = dot; else if (idx == 1) dotDirect = dot; else dotBt = dot;
 
-        Button pick = button("Обрати файл", true);
-        pick.setOnClickListener(v -> pickFile());
-        root.addView(pick);
+        card.addView(row);
+        TextView d = new TextView(this);
+        d.setText(desc);
+        d.setTextSize(10.5f);
+        d.setMaxLines(1);
+        d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+        dlp.topMargin = dp(4);
+        d.setLayoutParams(dlp);
+        card.addView(d);
+        modeDesc[idx] = d;
 
-        Button app = button("Обрати встановлений додаток (APK)", false);
-        app.setOnClickListener(v -> pickApp());
-        root.addView(app);
-
-        fastBtn = button("Швидко: Wi-Fi Direct (SM Share на обох)", true);
-        fastBtn.setOnClickListener(v -> startFast());
-        root.addView(fastBtn);
-
-        btBtn = button("Передати через Bluetooth", false);
-        btBtn.setOnClickListener(v -> startBtSend());
-        root.addView(btBtn);
-
-        btRecvBtn = button("Отримати по Bluetooth", false);
-        btRecvBtn.setOnClickListener(v -> startBtReceive());
-        root.addView(btRecvBtn);
-
-        stopBtn = button("Зупинити", false);
-        stopBtn.setOnClickListener(v -> { Direct.stop(); Share.stop(); Bt.stopListen(); refresh(); });
-        root.addView(stopBtn);
-
-        nfcBtn = button("Увімкнути NFC", false);
-        nfcBtn.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NFC_SETTINGS)));
-        root.addView(nfcBtn);
-
-        hintTv = text(13, 0xFF8A8A8A);
-        ((LinearLayout.LayoutParams) hintTv.getLayoutParams()).topMargin = dp(22);
-        root.addView(hintTv);
-
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        sv.setBackgroundColor(0xFF0B0B0B);
-        sv.addView(root);
-        setContentView(sv);
+        card.setOnClickListener(v -> onModeTap(key));
+        Gfx.pressScale(card, 0.97f);
+        return card;
     }
 
-    private void refresh() {
-        if (Receiver.busy) return;
-        boolean nfcOff = nfc == null || !nfc.isEnabled();
-        nfcBtn.setVisibility(nfc != null && !nfc.isEnabled() ? View.VISIBLE : View.GONE);
-        btRecvBtn.setVisibility(Bt.listening ? View.GONE : View.VISIBLE);
+    private View iconChip(String icon) {
+        View v = new View(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                GradientDrawable d = new GradientDrawable();
+                d.setCornerRadius(Gfx.dpf(getContext(), 9));
+                d.setColor(palette.accAlpha(20));
+                setBackground(d);
+                int w = getWidth(), h = getHeight(), pad = dp(6);
+                android.graphics.drawable.Drawable icn = Icons.drawable(icon, palette.acc);
+                icn.setBounds(pad, pad, w - pad, h - pad);
+                icn.draw(c);
+            }
+        };
+        return v;
+    }
 
-        if (!Share.active()) {
-            fileTv.setText(Bt.listening ? "Приймаю по Bluetooth" : "Файл не вибрано");
-            statusTv.setText(Bt.listening ? "Чекаю файл. На іншому телефоні: Передати через Bluetooth"
-                    : nfc == null ? "На цьому телефоні нема NFC" : "Обери, що передати");
-            stopBtn.setVisibility(Bt.listening ? View.VISIBLE : View.GONE);
-            btBtn.setVisibility(View.GONE);
-            fastBtn.setVisibility(View.GONE);
-            hintTv.setText("");
-            return;
-        }
-        btBtn.setVisibility(View.VISIBLE);
-        fastBtn.setVisibility(Share.directSsid == null ? View.VISIBLE : View.GONE);
-        if (Share.directSsid != null) {
-            statusTv.setText("Швидкий режим готовий. Приклади телефон з SM Share до спини цього");
-            hintTv.setText("Другий телефон: Android 10+, SM Share відкритий, NFC увімкнено. Він сам підключиться по Wi-Fi Direct і збереже файл у Завантаження.\n\nРучне підключення:\nМережа: " + Share.directSsid + "\nПароль: " + Share.directPass + "\nПосилання: " + Share.url());
-            return;
-        }
-        fileTv.setText(Share.name + (Share.size >= 0 ? "  ·  " + human(Share.size) : ""));
-        stopBtn.setVisibility(View.VISIBLE);
-        String url = Share.url();
-        if (nfcOff) {
-            statusTv.setText("Увімкни NFC");
-        } else if (url == null) {
-            statusTv.setText("Нема Wi-Fi. Увімкни Wi-Fi або точку доступу, або передай через Bluetooth");
+    // ---------- receive pane ----------
+
+    private LinearLayout buildReceivePane() {
+        LinearLayout pane = new LinearLayout(this);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        pane.setPadding(dp(16), dp(8), dp(16), dp(96));
+        pane.addView(sectionLabel("Отримати файл", dp(4)));
+        pane.addView(recvHint("Роздача вимикається автоматично. Обери, як приймаєш.", dp(0), dp(12)));
+        pane.addView(recvItem(Icons.DIRECT, "По Wi-Fi Direct", "Прикладіть пристрої — підключення саме", () -> activate("direct")));
+        pane.addView(recvItem(Icons.BT, "По Bluetooth", "Телефон видимий 5 хв для парного", this::startBtReceive));
+        pane.addView(recvHint("Передача по NFC/локальній мережі — приймати окремо не треба, просто розблокуй і піднеси телефон.", dp(4), 0));
+        return pane;
+    }
+
+    private TextView recvHint(String text, int topMargin, int bottomMargin) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(10.9f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = topMargin; lp.bottomMargin = bottomMargin;
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private LinearLayout recvItem(String icon, String title, String desc, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(13), dp(13), dp(13), dp(13));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        row.setLayoutParams(lp);
+        row.setTag("recvitem");
+
+        View ic = iconChip32(icon);
+        row.addView(ic, dp(32), dp(32));
+        LinearLayout txt = new LinearLayout(this);
+        txt.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams txtLp = new LinearLayout.LayoutParams(-2, -2);
+        txtLp.leftMargin = dp(10);
+        TextView t = new TextView(this);
+        t.setText(title); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextSize(12.3f);
+        TextView d = new TextView(this);
+        d.setText(desc); d.setTextSize(10.2f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2);
+        dlp.topMargin = dp(2);
+        d.setLayoutParams(dlp);
+        txt.addView(t); txt.addView(d);
+        row.addView(txt, txtLp);
+
+        row.setOnClickListener(v -> onClick.run());
+        Gfx.pressScale(row, 0.97f);
+        return row;
+    }
+
+    private View iconChip32(String icon) {
+        View v = new View(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                GradientDrawable d = new GradientDrawable();
+                d.setCornerRadius(Gfx.dpf(getContext(), 9));
+                d.setColor(palette.accAlpha(20));
+                setBackground(d);
+                int w = getWidth(), h = getHeight(), pad = dp(8);
+                android.graphics.drawable.Drawable icn = Icons.drawable(icon, palette.acc);
+                icn.setBounds(pad, pad, w - pad, h - pad);
+                icn.draw(c);
+            }
+        };
+        return v;
+    }
+
+    // ---------- tab bar ----------
+
+    private LinearLayout buildTabBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(24), 0, dp(18), 0);
+
+        tabHome = tab(Icons.HOME, "Головна");
+        tabHome.setOnClickListener(v -> setPane(0));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(54), -1);
+        bar.addView(tabHome, tlp);
+
+        View space1 = new View(this);
+        bar.addView(space1, new LinearLayout.LayoutParams(0, -1, 1f));
+
+        fab = fabButton();
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(62), dp(62));
+        flp.topMargin = dp(-40);
+        bar.addView(fab, flp);
+
+        View space2 = new View(this);
+        bar.addView(space2, new LinearLayout.LayoutParams(0, -1, 1f));
+
+        tabReceive = tab(Icons.RECEIVE, "Отримати");
+        tabReceive.setOnClickListener(v -> setPane(1));
+        bar.addView(tabReceive, new LinearLayout.LayoutParams(dp(54), -1));
+        return bar;
+    }
+
+    private LinearLayout tab(String icon, String label) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setImageDrawable(Icons.drawable(icon, palette.fgMute));
+        t.addView(iv, dp(18), dp(18));
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(9.3f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.topMargin = dp(3);
+        tv.setLayoutParams(lp);
+        t.addView(tv);
+        return t;
+    }
+
+    private View fabButton() {
+        View v = new View(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                GradientDrawable d = Gfx.glass(getContext(), palette, 31, false);
+                setBackground(d);
+                int w = getWidth(), h = getHeight(), pad = dp(19);
+                android.graphics.drawable.Drawable icn = Icons.drawable(Icons.PLUS, palette.acc);
+                icn.setBounds(pad, pad, w - pad, h - pad);
+                icn.draw(c);
+            }
+        };
+        v.setOnClickListener(x -> addFile());
+        Gfx.pressScale(v, 0.93f);
+        return v;
+    }
+
+    // ---------- active mode (fullscreen pulse) ----------
+
+    private final class ActiveMode {
+        FrameLayout root;
+        PulseIconView pulse;
+        TextView title, desc, meta;
+        View stop;
+    }
+
+    private ActiveMode buildActiveMode(String icon, String title, String desc) {
+        ActiveMode a = new ActiveMode();
+        a.root = new FrameLayout(this);
+        a.root.setVisibility(View.GONE);
+        a.root.setAlpha(0f);
+        a.root.setScaleX(0.94f); a.root.setScaleY(0.94f);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        col.setPadding(dp(32), dp(26), dp(32), dp(26));
+
+        a.pulse = new PulseIconView(this);
+        a.pulse.setPalette(palette);
+        a.pulse.setIcon(icon);
+        col.addView(a.pulse, dp(92), dp(92));
+
+        a.title = new TextView(this);
+        a.title.setText(title);
+        a.title.setTypeface(Typeface.DEFAULT_BOLD);
+        a.title.setTextSize(15.5f);
+        a.title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+        tlp.topMargin = dp(20); tlp.bottomMargin = dp(6);
+        col.addView(a.title, tlp);
+
+        a.desc = new TextView(this);
+        a.desc.setText(desc);
+        a.desc.setTextSize(11.3f);
+        a.desc.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(230), -2);
+        col.addView(a.desc, dlp);
+
+        a.meta = new TextView(this);
+        a.meta.setTextSize(10.3f);
+        a.meta.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
+        mlp.topMargin = dp(14);
+        col.addView(a.meta, mlp);
+
+        a.stop = new TextView(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                setBackground(Gfx.glass(getContext(), palette, 15, false));
+            }
+        };
+        ((TextView) a.stop).setText("Зупинити");
+        ((TextView) a.stop).setGravity(Gravity.CENTER);
+        ((TextView) a.stop).setTypeface(Typeface.DEFAULT_BOLD);
+        ((TextView) a.stop).setTextSize(12.3f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, dp(42));
+        slp.topMargin = dp(22);
+        a.stop.setPadding(dp(24), 0, dp(24), 0);
+        a.stop.setOnClickListener(v -> stopTransfer());
+        col.addView(a.stop, slp);
+
+        a.root.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        activeOverlayHost.addView(a.root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return a;
+    }
+
+    private ActiveMode activeModeFor(String key) {
+        if ("local".equals(key)) return activeLocal;
+        if ("direct".equals(key)) return activeDirect;
+        return activeBt;
+    }
+
+    private void activate(String key) {
+        activeMode = key;
+        ActiveMode a = activeModeFor(key);
+        a.root.setVisibility(View.VISIBLE);
+        a.root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
+        a.pulse.startPulsing();
+        if ("direct".equals(key)) startFast();
+        else if ("bt".equals(key)) { if (Share.active()) startBtSend(); }
+        refresh();
+    }
+
+    private void deactivate() {
+        if (activeMode == null) return;
+        ActiveMode a = activeModeFor(activeMode);
+        a.root.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(220)
+                .withEndAction(() -> a.root.setVisibility(View.GONE)).start();
+        a.pulse.stopPulsing();
+        activeMode = null;
+    }
+
+    private void stopTransfer() {
+        Direct.stop(); Share.stop(); Bt.stopListen();
+        deactivate();
+        refresh();
+    }
+
+    private void setActiveMeta(String text) {
+        if (activeMode != null) activeModeFor(activeMode).meta.setText(text);
+    }
+
+    private void onModeTap(String key) {
+        activate(key);
+    }
+
+    // ---------- refresh / files ----------
+
+    private void refresh() {
+        boolean nfcOff = nfc == null || !nfc.isEnabled();
+        setDot(dotLocal, !nfcOff);
+        setDot(dotDirect, true);
+        setDot(dotBt, true);
+
+        if (Bt.listening) {
+            modeDesc[2].setText("Чекаю файл по Bluetooth…");
         } else {
-            statusTv.setText("Готово. Приклади інший телефон до спини цього");
+            modeDesc[2].setText("Без Wi-Fi, повільніше (~0.2 МБ/с)");
         }
-        hintTv.setText("Другий телефон: розблокований, NFC увімкнено, та сама Wi-Fi або твоя точка доступу.\n"
-                + "Якщо NFC не спрацює, відкрий у браузері:\n" + (url == null ? "-" : url));
+
+        boolean hasFile = Share.active();
+        thumbSingleGrid.removeAllViews();
+        if (hasFile) {
+            thumbSingleGrid.addView(buildThumb(extOf(Share.name), Share.size >= 0 ? MainActivity.human(Share.size) : ""));
+        }
+
+        if (activeMode == null && Receiver.busy) {
+            // passive NFC receive in progress; no dedicated overlay key for it, status goes through Share.listener
+        }
+    }
+
+    private void setDot(View dot, boolean ok) {
+        if (dot == null) return;
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(ok ? palette.ok : palette.warn);
+        dot.setBackground(d);
+    }
+
+    private View buildThumb(String ext, String size) {
+        FrameLayout t = new FrameLayout(this);
+        GradientDrawable bgd = Gfx.glass(this, palette, 13, true);
+        t.setBackground(bgd);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        TextView extTv = new TextView(this);
+        extTv.setText(ext);
+        extTv.setTextColor(palette.fg);
+        extTv.setTypeface(Typeface.DEFAULT_BOLD);
+        extTv.setTextSize(9.2f);
+        extTv.setGravity(Gravity.CENTER);
+        col.addView(extTv);
+        TextView szTv = new TextView(this);
+        szTv.setText(size);
+        szTv.setTextColor(palette.fgMute);
+        szTv.setTextSize(7.8f);
+        szTv.setGravity(Gravity.CENTER);
+        col.addView(szTv);
+        t.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        View rm = new View(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                setBackground(Gfx.glassCircle(getContext(), palette));
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                p.setColor(palette.fgDim);
+                p.setStrokeWidth(Gfx.dpf(getContext(), 1.4f));
+                int w = getWidth(), h = getHeight(), pad = dp(4);
+                c.drawLine(pad, pad, w - pad, h - pad, p);
+                c.drawLine(w - pad, pad, pad, h - pad, p);
+            }
+        };
+        rm.setOnClickListener(v -> { Direct.stop(); Share.stop(); Bt.stopListen(); refresh(); });
+        FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(16), dp(16));
+        rmLp.gravity = Gravity.TOP | Gravity.END;
+        rmLp.topMargin = dp(-5); rmLp.rightMargin = dp(-5);
+        t.addView(rm, rmLp);
+
+        GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
+        glp.width = dp(56); glp.height = dp(56);
+        glp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        t.setLayoutParams(glp);
+        return t;
+    }
+
+    private static String extOf(String name) {
+        if (name == null) return "FILE";
+        int i = name.lastIndexOf('.');
+        return i < 0 || i == name.length() - 1 ? "FILE" : name.substring(i + 1).toUpperCase();
     }
 
     static String human(long b) {
@@ -223,6 +721,10 @@ public class MainActivity extends Activity {
         if (b < 1024 * 1024) return String.format("%.1f КБ", b / 1024.0);
         if (b < 1024L * 1024 * 1024) return String.format("%.1f МБ", b / 1048576.0);
         return String.format("%.2f ГБ", b / 1073741824.0);
+    }
+
+    private void addFile() {
+        pickFile();
     }
 
     // ---------- швидкий режим (Wi-Fi Direct) ----------
@@ -235,9 +737,9 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{perm}, REQ_PERM);
             return;
         }
-        statusTv.setText("Створюю швидку мережу...");
+        setActiveMeta("Створюю швидку мережу...");
         Direct.start(this, (ok, msg) -> ui.post(() -> {
-            if (!ok) statusTv.setText(msg);
+            if (!ok) setActiveMeta(msg);
             refresh();
         }));
     }
@@ -246,14 +748,15 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
         if (req == REQ_PERM && res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) startFast();
-        else if (req == REQ_PERM) statusTv.setText("Без дозволу швидкий режим не працює");
+        else if (req == REQ_PERM) setActiveMeta("Без дозволу швидкий режим не працює");
         else if (req == REQ_BT) {
             boolean all = res.length > 0;
             for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) all = false;
-            if (!all) statusTv.setText("Без дозволу Bluetooth не працює");
+            if (!all) setActiveMeta("Без дозволу Bluetooth не працює");
             else if (pendingBt == 1) startBtSend();
             else if (pendingBt == 2) startBtReceive();
         }
+        refreshPermissionRows();
     }
 
     // ---------- Bluetooth між двома SM Share ----------
@@ -273,6 +776,7 @@ public class MainActivity extends Activity {
     }
 
     private void startBtReceive() {
+        activate("bt");
         if (!ensureBt(2)) return;
         Intent i = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
         i.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300);
@@ -303,10 +807,10 @@ public class MainActivity extends Activity {
         if (!Share.active()) return;
         if (!ensureBt(1)) return;
         BluetoothAdapter a = Bt.adapter(this);
-        if (a == null) { statusTv.setText("На цьому телефоні нема Bluetooth"); return; }
+        if (a == null) { setActiveMeta("На цьому телефоні нема Bluetooth"); return; }
         if (!a.isEnabled()) {
             try { startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); } catch (Exception ignored) {}
-            statusTv.setText("Увімкни Bluetooth і натисни ще раз");
+            setActiveMeta("Увімкни Bluetooth і натисни ще раз");
             return;
         }
         showDevicePicker(a);
@@ -347,7 +851,6 @@ public class MainActivity extends Activity {
 
     // ---------- Bluetooth: системний обмін (для телефона без SM Share) ----------
 
-    /** Віддає файл системному Bluetooth-обміну (OPP). На другому телефоні додаток не потрібен. */
     private void sendBluetooth() {
         if (!Share.active()) return;
         PackageManager pm = getPackageManager();
@@ -369,7 +872,7 @@ public class MainActivity extends Activity {
                 startActivity(Intent.createChooser(send, "Передати через Bluetooth"));
             }
         } catch (Exception e) {
-            statusTv.setText("Не вдалося відкрити Bluetooth-обмін");
+            setActiveMeta("Не вдалося відкрити Bluetooth-обмін");
         }
     }
 
@@ -418,6 +921,7 @@ public class MainActivity extends Activity {
         if (m == null) m = "application/octet-stream";
         Share.set(this, u, null, n, sz, m);
         refresh();
+        setPane(0);
     }
 
     private void pickApp() {
@@ -442,7 +946,115 @@ public class MainActivity extends Activity {
                     String n = labels[which].replaceAll("[\\\\/:*?\"<>|]", "_") + ".apk";
                     Share.set(this, null, f, n, f.length(), APK_MIME);
                     refresh();
+                    setPane(0);
                 })
                 .show();
+    }
+
+    // ---------- settings overlay ----------
+
+    private void openSettings() {
+        settings.setThemeMode(Prefs.themeMode(this));
+        settings.setAccent(palette.acc);
+        settings.setMatrixOn(Prefs.matrixOn(this));
+        refreshPermissionRows();
+        settings.open(palette, screenW > 0 ? screenW : root.getWidth());
+    }
+
+    private void refreshPermissionRows() {
+        List<SettingsView.PermRow> rows = new ArrayList<>();
+        boolean nfcOn = nfc != null && nfc.isEnabled();
+        rows.add(new SettingsView.PermRow("nfc", "NFC", "Передача дотиком", nfcOn, true));
+
+        boolean btGranted;
+        if (Build.VERSION.SDK_INT >= 31) {
+            btGranted = checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
+        } else {
+            btGranted = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        }
+        rows.add(new SettingsView.PermRow("bt", "Bluetooth", "Передача/приймання", btGranted, true));
+
+        String nearbyPerm = Build.VERSION.SDK_INT >= 33 ? android.Manifest.permission.NEARBY_WIFI_DEVICES
+                : android.Manifest.permission.ACCESS_FINE_LOCATION;
+        boolean nearbyGranted = checkSelfPermission(nearbyPerm) == PackageManager.PERMISSION_GRANTED;
+        rows.add(new SettingsView.PermRow("wifi", "Пристрої поруч (Wi-Fi)", "Для Wi-Fi Direct", nearbyGranted, true));
+
+        boolean installGranted = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+        rows.add(new SettingsView.PermRow("install", "Встановлення застосунків", "Щоб поставити отриманий APK", installGranted, true));
+
+        settings.setPermissions(rows);
+    }
+
+    @Override public void onClose() {
+        settings.animateClose(screenW > 0 ? screenW : root.getWidth(), null);
+    }
+
+    @Override public void onThemeMode(int mode) {
+        Prefs.setThemeMode(this, mode);
+        applyThemeChange();
+    }
+
+    @Override public void onAccent(int color) {
+        Prefs.setAccent(this, color);
+        palette = Palette.of(color, palette.light);
+        applyPaletteToAll();
+    }
+
+    @Override public void onMatrixToggle(boolean on) {
+        Prefs.setMatrixOn(this, on);
+        bg.setMatrixOn(on);
+    }
+
+    @Override public void onPermissionTap(String key) {
+        switch (key) {
+            case "nfc":
+                startActivity(new Intent(Settings.ACTION_NFC_SETTINGS));
+                break;
+            case "bt":
+                ensureBt(0);
+                break;
+            case "wifi": {
+                String perm = Build.VERSION.SDK_INT >= 33 ? android.Manifest.permission.NEARBY_WIFI_DEVICES
+                        : android.Manifest.permission.ACCESS_FINE_LOCATION;
+                requestPermissions(new String[]{perm}, REQ_PERM);
+                break;
+            }
+            case "install": {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                try { startActivityForResult(i, REQ_INSTALL_PERM); } catch (Exception ignored) {}
+                break;
+            }
+            default: break;
+        }
+    }
+
+    @Override public void onCheckUpdates(Runnable onDone) {
+        ui.postDelayed(onDone, 700);
+    }
+
+    private void applyThemeChange() {
+        palette = Palette.of(palette.acc, resolveLight());
+        applyPaletteToAll();
+    }
+
+    private void applyPaletteToAll() {
+        bg.setPalette(palette);
+        refresh();
+        setTabActive(tabHome, paneIdx == 0);
+        setTabActive(tabReceive, paneIdx == 1);
+        if (settings != null) settings.applyPalette(palette);
+        // most custom views pull `palette` live in onDraw(); a redraw pass is enough to re-skin them.
+        root.invalidate();
+        invalidateTree(root);
+    }
+
+    private void invalidateTree(View v) {
+        v.invalidate();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) invalidateTree(g.getChildAt(i));
+        }
     }
 }

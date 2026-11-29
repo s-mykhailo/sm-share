@@ -64,4 +64,4 @@ S-Mykhailo - [@savchenko_mykhailo](https://t.me/savchenko_mykhailo)
 
 ## Ліцензія
 
-GPL-3.0-or-later. Код можна використовувати, змінювати і поширювати, але будь-яка змінена версія, яку ти поширюєш, теж має бути відкритою під GPL. Див. [LICENSE](LICENSE).
+All Rights Reserved (починаючи з 2.0). Версії до 2.0 залишаються доступними під GPL-3.0-or-later. Див. [LICENSE](LICENSE).

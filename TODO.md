@@ -1,0 +1,68 @@
+# TODO — sm-share
+
+## Pulse / Glass Drift UI rework (2026-11-29)
+
+Status: **first full pass done, builds and installs.** Source of truth for exact values:
+concept artifact https://claude.ai/code/artifact/b3f40541-8252-432c-8bce-e5fdbe2e6806 + ~/Projects/UI-STYLE.md.
+
+### Done
+- All-programmatic Java UI (no XML layouts, no AndroidX), matches the concept's structure:
+  - `BgView` — tinted screen bg + 4 independently-animated blobs + matrix rain (toggleable).
+  - `Icons` — filled vector icons drawn via `Path`/`Canvas`, no resources.
+  - `Palette` / `Prefs` — theme (auto/light/dark), accent color, matrix toggle persistence.
+  - `HsvPickerView` — inline SV square + hue strip, drag-to-pick, no system color dialog.
+  - `PulseIconView` — active-mode ping-ring animation.
+  - `SettingsView` — full overlay: theme segmented control, accent palette + HSV picker,
+    matrix toggle, live permission rows (NFC/BT/Nearby-Wi-Fi/install-unknown-apps), about card
+    with social placeholders (`href="#"`, owner to fill real links) + update check stub.
+  - `MainActivity` rewritten: top bar, swipeable Home/Receive panes (drag + parallax bg),
+    file thumb (single, see below), 3 mode cards with status dot, bottom tabbar + floating
+    glass "+" FAB, 3 fullscreen active-transfer pulse states, settings overlay wiring.
+  - Verified: `javac` + `d8` + full `build.sh` (aapt2 → javac → d8 → apksigner) all succeed;
+    produced an installable signed APK with the real key (`keys/sm-share.jks`).
+
+### Known simplifications (flag to owner, didn't silently decide these away)
+- **Single file, not a queue.** `Share.java`'s model holds exactly one file; the concept's
+  thumbs *grid* is UI-only — in practice it shows 0 or 1 thumb. "+" replaces the current pick.
+  Multi-file queueing would need changes to `Share.java` (explicitly out of scope this round).
+- **No real backdrop blur**, any API level. True `backdrop-filter`-style blur (blurring what's
+  *behind* a view) isn't natively supported outside Compose/RenderNode snapshotting; doing it
+  properly would mean re-rendering `BgView` into a bitmap and re-blurring it per glass panel
+  every frame — expensive given the background is already continuously animating (blobs +
+  matrix). Glass panels are translucent-only on all API levels (26–35), which is what the
+  task explicitly allowed as the 26-30 fallback — I just used it everywhere for consistency
+  and to keep the matrix rain smooth. Worth reconsidering later if the owner wants real blur
+  specifically on 31+, but it's a real engineering lift, not a toggle.
+- **No inset highlight line** on glass panels (CSS `box-shadow: inset 0 1px 0 ...`). Skipped —
+  minor polish, would need either a second hairline View per panel or a custom Drawable.
+- **Fonts**: no Inter/Manrope `.ttf` bundled (no network fetch in this session, and the project
+  has no existing font-asset convention). Using system `sans-serif`/`sans-serif-medium`/
+  `sans-serif-black` as the nearest available weights. Drop real `.ttf` files into a `res/font/`
+  dir later if pixel-perfect typography matters — `res/font` + an XML font-family resource works
+  fine with plain aapt2, no AndroidX needed.
+- **Pixel mapping**: the concept's phone mockup is a scaled-down preview (~268×578dp inner
+  screen); blob positions are stored as *fractions* of that mock canvas and rescaled to the
+  real screen in `BgView`. All other sizes (radii, paddings, font sizes, component heights)
+  are used as literal dp, matching how UI-STYLE.md documents them elsewhere.
+- Icons for `tg`/`gh`/`globe` (About screen social buttons) are simplified approximations,
+  not literal path-for-path SVG ports — fine since those links are placeholders (`href="#"`)
+  anyway.
+- `Receiver.java`'s passive NFC/local-network receive flow has no dedicated active-mode overlay
+  of its own; it's silent/automatic as before (status text goes through `Share.listener`).
+  The "По Wi-Fi Direct" row on the Receive tab just shows the `direct` pulse overlay for visual
+  feedback — no new backend hook was added (would require touching `Direct.java`/`Receiver.java`,
+  out of scope).
+
+### Not done yet / next session
+- Visual QA pass on an actual device/emulator (only compiled + packaged so far, not run/clicked
+  through — "test the golden path in a browser" instruction doesn't apply to a native app build
+  without Gradle; there's no `preview_start`-style harness for this project, so this needs the
+  owner's device or an AVD).
+- Swap the About screen's `href="#"` social links for the owner's real Telegram/GitHub/site URLs.
+- Consider the inset-highlight glass detail and real backdrop blur (see above) if the owner
+  cares enough to justify the engineering cost.
+- `UI-STYLE.md` Android addendum: done this session (see "Android (native) notes" section).
+
+### If resuming this later
+Read `MainActivity.java`, `SettingsView.java`, `BgView.java` first — that's the whole UI.
+Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) were not touched.
