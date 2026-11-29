@@ -65,6 +65,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private BgView bg;
     private FrameLayout root, activeOverlayHost;
     private LinearLayout track, thumbsGrid, modesList, recvList, homePane, recvPane;
+    private FrameLayout thumbsWrap;
+    private boolean settingsOpen;
     private TextView thumbSingle, modeDesc[] = new TextView[3];
     private View dotLocal, dotDirect, dotBt;
     private View tabHome, tabReceive, fab;
@@ -315,7 +317,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
         pane.addView(sectionLabel("Файли", dp(4)));
 
-        FrameLayout thumbsWrap = new FrameLayout(this);
+        thumbsWrap = new FrameLayout(this);
+        thumbsWrap.setBackground(Gfx.glass(this, palette, 16, false));
+        thumbsWrap.setPadding(dp(6), dp(6), dp(6), dp(6));
         ScrollView thumbsScroll = new ScrollView(this);
         thumbsScroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
         thumbsGrid = new LinearLayout(this); // simple single-row/column grid via GridLayout below
@@ -494,6 +498,10 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(24), 0, dp(18), 0);
         bar.setBackground(Gfx.glass(this, palette, 20, false));
+        // the floating "+" FAB pokes 40dp above this bar via a negative margin (see fab below);
+        // LinearLayout clips children to its own bounds by default, which would cut it in half.
+        bar.setClipChildren(false);
+        bar.setClipToPadding(false);
 
         tabHome = tab(Icons.HOME, "Головна");
         tabHome.setOnClickListener(v -> setPane(0));
@@ -991,7 +999,14 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         topBar.setVisibility(View.INVISIBLE);
         paneStack.setVisibility(View.INVISIBLE);
         tabBar.setVisibility(View.INVISIBLE);
+        settingsOpen = true;
         settings.open(palette, screenW > 0 ? screenW : root.getWidth());
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (settingsOpen) { onClose(); return; }
+        super.onBackPressed();
     }
 
     private void refreshPermissionRows() {
@@ -1021,6 +1036,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     @Override public void onClose() {
+        settingsOpen = false;
         settings.animateClose(screenW > 0 ? screenW : root.getWidth(), () -> {
             topBar.setVisibility(View.VISIBLE);
             paneStack.setVisibility(View.VISIBLE);
@@ -1082,6 +1098,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         tabBar.setBackground(Gfx.glass(this, palette, 20, false));
         setTabActive(tabHome, paneIdx == 0);
         setTabActive(tabReceive, paneIdx == 1);
+        thumbsWrap.setBackground(Gfx.glass(this, palette, 16, false));
         for (int i = 0; i < modesList.getChildCount(); i++) {
             modesList.getChildAt(i).setBackground(Gfx.glass(this, palette, 17, false));
         }
