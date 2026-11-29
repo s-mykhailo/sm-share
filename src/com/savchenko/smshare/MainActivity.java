@@ -360,6 +360,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = idx == 0 ? 0 : dp(7);
         card.setLayoutParams(lp);
+        card.setTag("modecard");
+        card.setBackground(Gfx.glass(this, palette, 17, false));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -445,6 +447,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         lp.bottomMargin = dp(8);
         row.setLayoutParams(lp);
         row.setTag("recvitem");
+        row.setBackground(Gfx.glass(this, palette, 16, false));
 
         View ic = iconChip32(icon);
         row.addView(ic, dp(32), dp(32));
@@ -985,6 +988,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         settings.setAccent(palette.acc);
         settings.setMatrixOn(Prefs.matrixOn(this));
         refreshPermissionRows();
+        topBar.setVisibility(View.INVISIBLE);
+        paneStack.setVisibility(View.INVISIBLE);
+        tabBar.setVisibility(View.INVISIBLE);
         settings.open(palette, screenW > 0 ? screenW : root.getWidth());
     }
 
@@ -1015,7 +1021,11 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     @Override public void onClose() {
-        settings.animateClose(screenW > 0 ? screenW : root.getWidth(), null);
+        settings.animateClose(screenW > 0 ? screenW : root.getWidth(), () -> {
+            topBar.setVisibility(View.VISIBLE);
+            paneStack.setVisibility(View.VISIBLE);
+            tabBar.setVisibility(View.VISIBLE);
+        });
     }
 
     @Override public void onThemeMode(int mode) {
@@ -1072,6 +1082,13 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         tabBar.setBackground(Gfx.glass(this, palette, 20, false));
         setTabActive(tabHome, paneIdx == 0);
         setTabActive(tabReceive, paneIdx == 1);
+        for (int i = 0; i < modesList.getChildCount(); i++) {
+            modesList.getChildAt(i).setBackground(Gfx.glass(this, palette, 17, false));
+        }
+        for (int i = 0; i < recvPane.getChildCount(); i++) {
+            View v = recvPane.getChildAt(i);
+            if ("recvitem".equals(v.getTag())) v.setBackground(Gfx.glass(this, palette, 16, false));
+        }
         if (settings != null) settings.applyPalette(palette);
         // most custom views pull `palette` live in onDraw(); a redraw pass is enough to re-skin them.
         root.invalidate();
