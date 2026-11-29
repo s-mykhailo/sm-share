@@ -490,6 +490,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(24), 0, dp(18), 0);
+        bar.setBackground(Gfx.glass(this, palette, 20, false));
 
         tabHome = tab(Icons.HOME, "Головна");
         tabHome.setOnClickListener(v -> setPane(0));
@@ -1068,6 +1069,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private void applyPaletteToAll() {
         bg.setPalette(palette);
         refresh();
+        tabBar.setBackground(Gfx.glass(this, palette, 20, false));
         setTabActive(tabHome, paneIdx == 0);
         setTabActive(tabReceive, paneIdx == 1);
         if (settings != null) settings.applyPalette(palette);
