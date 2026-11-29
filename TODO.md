@@ -1,5 +1,18 @@
 # TODO — sm-share
 
+## 2.0.1 patch released (2026-11-29)
+
+Owner tested 2.0 on a real device and found the settings overlay rendering
+on top of the home screen (both screens superimposed) and flat mode/receive
+cards with no glass background. Root causes: `openSettings()`/`onClose()`
+never hid `paneStack`/`topBar`/`tabBar` behind the overlay (and `SettingsView`
+had no opaque background of its own), and `buildModeCard()`/`recvItem()`
+never called `Gfx.glass(...)` on the card itself. Fixed, plus picked up
+3 earlier uncommitted-at-release-time fixes (signing key, edge-to-edge,
+tab bar background) that had been committed after the v2.0 tag but weren't
+in the published release. Released as `v2.0.1` / `SM-Share-2.0.1.apk`.
+Still needs a real-device/emulator click-through beyond this round of fixes.
+
 ## Pulse / Glass Drift UI rework (2026-11-29)
 
 Status: **first full pass done, builds and installs.** Source of truth for exact values:
