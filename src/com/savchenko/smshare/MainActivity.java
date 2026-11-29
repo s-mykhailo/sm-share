@@ -68,6 +68,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private TextView thumbSingle, modeDesc[] = new TextView[3];
     private View dotLocal, dotDirect, dotBt;
     private View tabHome, tabReceive, fab;
+    private LinearLayout topBar, tabBar;
+    private FrameLayout paneStack;
     private SettingsView settings;
     private ActiveMode activeLocal, activeDirect, activeBt;
     private int screenW, screenH;
@@ -139,7 +141,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         FrameLayout content = new FrameLayout(this);
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        FrameLayout paneStack = buildPaneStack();
+        paneStack = buildPaneStack();
         content.addView(paneStack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         FadeView fade = new FadeView(this);
@@ -147,7 +149,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(110));
         content.addView(fade, fadeLp);
 
-        content.addView(buildTopBar(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        topBar = buildTopBar();
+        content.addView(topBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         activeOverlayHost = new FrameLayout(this);
         content.addView(activeOverlayHost, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -158,11 +161,28 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         activeBt = buildActiveMode(Icons.BT, "Шукаю пристрій",
                 "Обери пристрій зі списку спарених або поруч — передача почнеться одразу після підтвердження на ньому.");
 
-        content.addView(buildTabBar(), bottomTabBarLp());
+        tabBar = buildTabBar();
+        content.addView(tabBar, bottomTabBarLp());
 
         settings = new SettingsView(this, this);
         content.addView(settings, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
+        final int topBarPadL = topBar.getPaddingLeft(), topBarPadT = topBar.getPaddingTop(),
+                topBarPadR = topBar.getPaddingRight(), topBarPadB = topBar.getPaddingBottom();
+        final int tabBarMarginB = bottomTabBarLp().bottomMargin;
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            topBar.setPadding(topBarPadL, topBarPadT + top, topBarPadR, topBarPadB);
+            FrameLayout.LayoutParams tlp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
+            tlp.bottomMargin = tabBarMarginB + bottom;
+            tabBar.setLayoutParams(tlp);
+            return insets;
+        });
+        root.requestApplyInsets();
         setContentView(root);
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             screenW = root.getWidth();
@@ -173,6 +193,12 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
                 homePane.requestLayout();
                 recvPane.requestLayout();
                 track.setTranslationX(-paneIdx * screenW);
+            }
+            int barH = topBar.getHeight();
+            FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) paneStack.getLayoutParams();
+            if (barH > 0 && plp.topMargin != barH) {
+                plp.topMargin = barH;
+                paneStack.setLayoutParams(plp);
             }
         });
         applyPaletteToAll();
