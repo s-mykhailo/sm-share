@@ -16,7 +16,7 @@ rm -rf build && mkdir -p build/gen build/classes build/dex
 $BT/aapt2 compile --dir res -o build/res.zip
 $BT/aapt2 link -o build/base.apk -I $JAR --manifest AndroidManifest.xml \
   --java build/gen --min-sdk-version 26 --target-sdk-version 35 \
-  --version-code 3 --version-name 2.0 build/res.zip
+  --version-code 4 --version-name 2.0.1 build/res.zip
 
 javac -source 11 -target 11 -encoding UTF-8 -Xlint:-options -classpath $JAR \
   -d build/classes $(find src build/gen -name '*.java')

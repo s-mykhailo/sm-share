@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.1 — 2026-11-29
+
+- Fix: release build was signed with an auto-generated keystore instead of
+  the real signing key, causing install-over-1.1.0 to fail with a signature
+  mismatch. Build now reads keys/sm-share.jks via keystore.properties.
+- Fix: edge-to-edge (target SDK 35) made the top bar and section label draw
+  under the status bar.
+- Fix: background blobs were sized in raw px instead of dp, rendering
+  oversized on most screens.
+- Fix: bottom tab bar was missing its glass background.
+- Fix: settings overlay didn't hide the home screen/topbar/tabbar behind it
+  and had no opaque background, so both screens rendered superimposed.
+- Fix: mode cards (home pane) and receive-list rows never got their glass
+  panel background, leaving them flat against the animated blobs.
+
 ## 2.0 — 2026-11-29
 
 - Pulse / Glass Drift UI rework: full programmatic Java rebuild of the UI
