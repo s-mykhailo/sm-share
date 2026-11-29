@@ -47,6 +47,11 @@ final class SettingsView extends FrameLayout {
     private final Callbacks cb;
     private Palette palette;
 
+    private final LinearLayout topBar;
+    private final int topPad, contentPad, contentBaseBottomPad;
+    private final View backBtn;
+    private final View[] socialDots;
+    private final View autoUpdateSwitch;
     private final LinearLayout content;
     private final LinearLayout segRow = new LinearLayout(getContext());
     private final TextView[] segItems = new TextView[3];
@@ -67,13 +72,14 @@ final class SettingsView extends FrameLayout {
         FadeView fade = new FadeView(ctx);
         addView(fade, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Gfx.dp(ctx, 110)));
 
-        LinearLayout topBar = new LinearLayout(ctx);
+        topPad = pad;
+        topBar = new LinearLayout(ctx);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(pad, pad, pad, 0);
-        View back = new IconBtn(ctx, Icons.BACK);
-        back.setOnClickListener(v -> cb.onClose());
-        topBar.addView(back, Gfx.dp(ctx, 32), Gfx.dp(ctx, 32));
+        backBtn = new IconBtn(ctx, Icons.BACK);
+        backBtn.setOnClickListener(v -> cb.onClose());
+        topBar.addView(backBtn, Gfx.dp(ctx, 32), Gfx.dp(ctx, 32));
         TextView title = new TextView(ctx);
         title.setText("Налаштування");
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -88,8 +94,9 @@ final class SettingsView extends FrameLayout {
         scroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
         content = new LinearLayout(ctx);
         content.setOrientation(LinearLayout.VERTICAL);
-        int cpad = Gfx.dp(ctx, 10);
-        content.setPadding(cpad, cpad, cpad, Gfx.dp(ctx, 28));
+        contentPad = Gfx.dp(ctx, 10);
+        contentBaseBottomPad = Gfx.dp(ctx, 28);
+        content.setPadding(contentPad, contentPad, contentPad, contentBaseBottomPad);
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         FrameLayout.LayoutParams scrollLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         scrollLp.topMargin = Gfx.dp(ctx, 56);
@@ -134,7 +141,14 @@ final class SettingsView extends FrameLayout {
                 paletteWrap.addView(row, rlp);
             }
             final int idx = i;
-            View sw = new View(ctx);
+            // LinearLayout weight gives this a flexible width but the layout height below is a
+            // fixed dp value, so the OVAL background below would render as a stretched ellipse,
+            // not a circle, unless height is forced to track whatever width weight assigns it.
+            View sw = new View(ctx) {
+                @Override protected void onMeasure(int wSpec, int hSpec) {
+                    super.onMeasure(wSpec, wSpec);
+                }
+            };
             android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
             d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             d.setColor(SWATCHES[i]);
@@ -202,8 +216,10 @@ final class SettingsView extends FrameLayout {
         socialsLp.topMargin = Gfx.dp(ctx, 12);
         socialsLp.bottomMargin = Gfx.dp(ctx, 12);
         String[] socialIcons = {Icons.TG, Icons.GH, Icons.GLOBE};
+        socialDots = new View[socialIcons.length];
         for (int i = 0; i < socialIcons.length; i++) {
             View s = circleIconLink(ctx, socialIcons[i]);
+            socialDots[i] = s;
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Gfx.dp(ctx, 34), Gfx.dp(ctx, 34));
             if (i > 0) slp.leftMargin = Gfx.dp(ctx, 8);
             socials.addView(s, slp);
@@ -218,13 +234,13 @@ final class SettingsView extends FrameLayout {
         updText.addView(smallTitle(ctx, "Перевіряти автоматично"));
         updText.addView(desc(ctx, "Раз на тиждень, через Wi-Fi"));
         updRow.addView(updText, new LinearLayout.LayoutParams(0, -2, 1f));
-        View autoSwitch = switchView(ctx, Prefs.autoUpdateCheck(ctx));
-        autoSwitch.setOnClickListener(v -> {
+        autoUpdateSwitch = switchView(ctx, Prefs.autoUpdateCheck(ctx));
+        autoUpdateSwitch.setOnClickListener(v -> {
             boolean on = !"on".equals(v.getTag());
             setSwitchOn(v, on);
             Prefs.setAutoUpdateCheck(ctx, on);
         });
-        updRow.addView(autoSwitch, Gfx.dp(ctx, 40), Gfx.dp(ctx, 23));
+        updRow.addView(autoUpdateSwitch, Gfx.dp(ctx, 40), Gfx.dp(ctx, 23));
         aboutCard.addView(updRow);
 
         aboutCheckBtn = new TextView(ctx);
@@ -311,9 +327,10 @@ final class SettingsView extends FrameLayout {
     /** Small circular glass button with a centered icon (used for the back arrow). */
     private final class IconBtn extends View {
         private final String icon;
+        private Palette lastPalette;
         IconBtn(Context ctx, String icon) { super(ctx); this.icon = icon; }
         @Override protected void onDraw(android.graphics.Canvas c) {
-            setBackground(Gfx.glassCircle(getContext(), Color()));
+            if (lastPalette != palette) { setBackground(Gfx.glassCircle(getContext(), Color())); lastPalette = palette; }
             int w = getWidth(), h = getHeight();
             int pad = Gfx.dp(getContext(), 8);
             android.graphics.drawable.Drawable d = Icons.drawable(icon, Color().fgDim);
@@ -363,6 +380,27 @@ final class SettingsView extends FrameLayout {
     void setPermissions(List<PermRow> rows) {
         lastPerms = rows;
         rebuildPermissionViews();
+    }
+
+    /** Re-tints existing permission rows in place, without tearing them down (see {@link #rebuildPermissionViews}). */
+    private void retintPermissionViews() {
+        if (lastPerms == null) return;
+        Context ctx = getContext();
+        for (int i = 0; i < permsContainer.getChildCount() && i < lastPerms.size(); i++) {
+            LinearLayout row = (LinearLayout) permsContainer.getChildAt(i);
+            PermRow r = lastPerms.get(i);
+            row.setBackground(Gfx.glass(ctx, Color(), 17, false));
+            LinearLayout txt = (LinearLayout) row.getChildAt(0);
+            ((TextView) txt.getChildAt(0)).setTextColor(Color().fg);
+            ((TextView) txt.getChildAt(1)).setTextColor(Color().fgMute);
+            TextView b = (TextView) row.getChildAt(1);
+            int fg = r.granted ? Color().ok : Color().acc;
+            b.setTextColor(fg);
+            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+            d.setCornerRadius(Gfx.dpf(ctx, 20));
+            d.setColor(Color().withAlpha(fg, 18));
+            b.setBackground(d);
+        }
     }
 
     private void rebuildPermissionViews() {
@@ -440,6 +478,16 @@ final class SettingsView extends FrameLayout {
                 .withEndAction(() -> { setVisibility(View.GONE); if (onEnd != null) onEnd.run(); }).start();
     }
 
+    /**
+     * The main screen gets its own top/bottom system-bar insets from MainActivity's window insets
+     * listener; this overlay is a sibling view that never received them, so with edge-to-edge
+     * enabled its own top bar sat under the status bar and its bottom content under the nav bar.
+     */
+    void applyInsets(int top, int bottom) {
+        topBar.setPadding(topPad, topPad + top, topPad, 0);
+        content.setPadding(contentPad, contentPad, contentPad, contentBaseBottomPad + bottom);
+    }
+
     void applyPalette(Palette p) {
         this.palette = p;
         Context ctx = getContext();
@@ -457,7 +505,10 @@ final class SettingsView extends FrameLayout {
         hsv.invalidate();
         for (int i = 0; i < swatchViews.length; i++) if (swatchViews[i] != null) refreshSwatchSelection();
         if (matrixSwitch instanceof SwitchDot) ((SwitchDot) matrixSwitch).setAccent(p.acc);
-        rebuildPermissionViews();
+        if (autoUpdateSwitch instanceof SwitchDot) ((SwitchDot) autoUpdateSwitch).setAccent(p.acc);
+        backBtn.invalidate();
+        for (View s : socialDots) s.invalidate();
+        retintPermissionViews();
         if (aboutVersionBadge != null) {
             aboutVersionBadge.setTextColor(p.ok);
             android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
@@ -516,10 +567,11 @@ final class SettingsView extends FrameLayout {
 
     private final class SocialDot extends View {
         private final String icon;
+        private Palette lastPalette;
         SocialDot(Context ctx, String icon) { super(ctx); this.icon = icon; }
         @Override protected void onDraw(android.graphics.Canvas c) {
             int w = getWidth(), h = getHeight();
-            setBackground(Gfx.glassCircle(getContext(), Color()));
+            if (lastPalette != palette) { setBackground(Gfx.glassCircle(getContext(), Color())); lastPalette = palette; }
             int pad = Gfx.dp(getContext(), 9);
             android.graphics.drawable.Drawable d = Icons.drawable(icon, Color().fgDim);
             d.setBounds(pad, pad, w - pad, h - pad);

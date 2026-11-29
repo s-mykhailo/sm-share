@@ -29,8 +29,11 @@ final class Palette {
         } else {
             bg = 0xFF0A0912; fg = Color.WHITE;
             fgDim = argb(0xB8, fg); fgMute = argb(0x75, fg);
-            panelBg = argb(0x16, Color.WHITE); panelBd = argb(0x28, Color.WHITE);
-            panelBgStrong = argb(0x29, Color.WHITE);
+            // the concept leans on backdrop-filter:blur to make an 8% fill read as "frosted glass";
+            // Android has no real backdrop blur here (see TODO.md), so a flat 8% fill over the
+            // animated background reads as no panel at all - bumped up to stay visible unblurred.
+            panelBg = argb(0x3D, Color.WHITE); panelBd = argb(0x4A, Color.WHITE);
+            panelBgStrong = argb(0x52, Color.WHITE);
             ok = 0xFF5FE08A; warn = 0xFFF2C14E; bad = 0xFFF06A6A;
             fadeFrom = argb(0xD9, Color.BLACK); fadeMid1 = argb(0xC7, Color.BLACK); fadeMid2 = argb(0x66, Color.BLACK);
         }

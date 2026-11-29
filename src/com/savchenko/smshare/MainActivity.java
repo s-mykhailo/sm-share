@@ -182,6 +182,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             FrameLayout.LayoutParams tlp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
             tlp.bottomMargin = tabBarMarginB + bottom;
             tabBar.setLayoutParams(tlp);
+            settings.applyInsets(top, bottom);
             return insets;
         });
         root.requestApplyInsets();
@@ -236,8 +237,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private View iconBtn(String icon) {
         View v = new View(this) {
+            private Palette lastPalette;
             @Override protected void onDraw(android.graphics.Canvas c) {
-                setBackground(Gfx.glassCircle(getContext(), palette));
+                if (lastPalette != palette) { setBackground(Gfx.glassCircle(getContext(), palette)); lastPalette = palette; }
                 int w = getWidth(), h = getHeight(), pad = dp(8);
                 android.graphics.drawable.Drawable d = Icons.drawable(icon, palette.fgDim);
                 d.setBounds(pad, pad, w - pad, h - pad);
@@ -249,21 +251,59 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     private FrameLayout buildPaneStack() {
-        FrameLayout stack = new FrameLayout(this);
+        SwipeStack stack = new SwipeStack(this);
         track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
 
         homePane = buildHomePane();
         recvPane = buildReceivePane();
-        LinearLayout.LayoutParams paneLp = new LinearLayout.LayoutParams(-2, -1);
-        track.addView(homePane, paneLp);
-        track.addView(recvPane, paneLp);
+        track.addView(homePane, new LinearLayout.LayoutParams(-2, -1));
+        track.addView(recvPane, new LinearLayout.LayoutParams(-2, -1));
 
         // track is intentionally wider than its parent (2 full-width panes side by side);
         // paneStack clips to its own bounds by default, giving the sliding viewport effect.
         stack.addView(track, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        stack.setOnTouchListener(this::onPaneTouch);
         return stack;
+    }
+
+    /**
+     * Mode cards and receive rows are clickable, so a plain OnTouchListener on the parent never
+     * sees a drag that starts over them - the child consumes ACTION_DOWN for its own click
+     * handling and the parent's listener is never invoked for the rest of that gesture. Only
+     * intercepting from onInterceptTouchEvent (like ViewPager does) lets a real horizontal drag
+     * take over mid-gesture while taps on cards still reach their own click listeners.
+     */
+    private final class SwipeStack extends FrameLayout {
+        private float downX, downY;
+        private boolean intercepting;
+        SwipeStack(Context c) { super(c); }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX(); downY = e.getRawY(); intercepting = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (!intercepting) {
+                        float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                        if (Math.abs(dx) > dp(8) && Math.abs(dx) > Math.abs(dy)) {
+                            intercepting = true;
+                            dragging = true; dragStartX = dragCurX = e.getRawX();
+                        }
+                    }
+                    return intercepting;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    intercepting = false;
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            return onPaneTouch(this, e);
+        }
     }
 
     private boolean onPaneTouch(View v, MotionEvent e) {
@@ -404,11 +444,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private View iconChip(String icon) {
         View v = new View(this) {
+            private Palette lastPalette;
             @Override protected void onDraw(android.graphics.Canvas c) {
-                GradientDrawable d = new GradientDrawable();
-                d.setCornerRadius(Gfx.dpf(getContext(), 9));
-                d.setColor(palette.accAlpha(20));
-                setBackground(d);
+                if (lastPalette != palette) {
+                    GradientDrawable d = new GradientDrawable();
+                    d.setCornerRadius(Gfx.dpf(getContext(), 9));
+                    d.setColor(palette.accAlpha(20));
+                    setBackground(d);
+                    lastPalette = palette;
+                }
                 int w = getWidth(), h = getHeight(), pad = dp(6);
                 android.graphics.drawable.Drawable icn = Icons.drawable(icon, palette.acc);
                 icn.setBounds(pad, pad, w - pad, h - pad);
@@ -476,11 +520,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private View iconChip32(String icon) {
         View v = new View(this) {
+            private Palette lastPalette;
             @Override protected void onDraw(android.graphics.Canvas c) {
-                GradientDrawable d = new GradientDrawable();
-                d.setCornerRadius(Gfx.dpf(getContext(), 9));
-                d.setColor(palette.accAlpha(20));
-                setBackground(d);
+                if (lastPalette != palette) {
+                    GradientDrawable d = new GradientDrawable();
+                    d.setCornerRadius(Gfx.dpf(getContext(), 9));
+                    d.setColor(palette.accAlpha(20));
+                    setBackground(d);
+                    lastPalette = palette;
+                }
                 int w = getWidth(), h = getHeight(), pad = dp(8);
                 android.graphics.drawable.Drawable icn = Icons.drawable(icon, palette.acc);
                 icn.setBounds(pad, pad, w - pad, h - pad);
@@ -545,9 +593,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private View fabButton() {
         View v = new View(this) {
+            private Palette lastPalette;
             @Override protected void onDraw(android.graphics.Canvas c) {
-                GradientDrawable d = Gfx.glass(getContext(), palette, 31, false);
-                setBackground(d);
+                if (lastPalette != palette) { setBackground(Gfx.glass(getContext(), palette, 31, false)); lastPalette = palette; }
                 int w = getWidth(), h = getHeight(), pad = dp(19);
                 android.graphics.drawable.Drawable icn = Icons.drawable(Icons.PLUS, palette.acc);
                 icn.setBounds(pad, pad, w - pad, h - pad);
@@ -609,8 +657,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         col.addView(a.meta, mlp);
 
         a.stop = new TextView(this) {
+            private Palette lastPalette;
             @Override protected void onDraw(android.graphics.Canvas c) {
-                setBackground(Gfx.glass(getContext(), palette, 15, false));
+                if (lastPalette != palette) { setBackground(Gfx.glass(getContext(), palette, 15, false)); lastPalette = palette; }
             }
         };
         ((TextView) a.stop).setText("Зупинити");
@@ -704,6 +753,10 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private View buildThumb(String ext, String size) {
         FrameLayout t = new FrameLayout(this);
+        // the "rm" (x) button below pokes 5dp past this view's own edge via a negative margin;
+        // FrameLayout clips children to its own bounds by default, which cut it off.
+        t.setClipChildren(false);
+        t.setClipToPadding(false);
         GradientDrawable bgd = Gfx.glass(this, palette, 13, true);
         t.setBackground(bgd);
         LinearLayout col = new LinearLayout(this);
@@ -725,8 +778,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         t.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         View rm = new View(this) {
+            private Palette lastPalette;
             @Override protected void onDraw(android.graphics.Canvas c) {
-                setBackground(Gfx.glassCircle(getContext(), palette));
+                if (lastPalette != palette) { setBackground(Gfx.glassCircle(getContext(), palette)); lastPalette = palette; }
                 android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
                 p.setColor(palette.fgDim);
                 p.setStrokeWidth(Gfx.dpf(getContext(), 1.4f));
