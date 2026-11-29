@@ -141,7 +141,8 @@ final class BgView extends View {
         bgPaint.setColor(palette.screenBg);
         c.drawRect(0, 0, w, h, bgPaint);
 
-        float sx = w / MOCK_W, sy = h / MOCK_H;
+        float mockWPx = Gfx.dpf(getContext(), MOCK_W), mockHPx = Gfx.dpf(getContext(), MOCK_H);
+        float sx = w / mockWPx, sy = h / mockHPx;
         float sBlob = Math.min(sx, sy);
         for (Blob b : blobs) {
             float bw = b.wFrac * MOCK_W * sBlob, bh = b.hFrac * MOCK_H * sBlob;

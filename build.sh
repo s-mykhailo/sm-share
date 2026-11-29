@@ -1,10 +1,13 @@
 #!/bin/sh
 # Build without Gradle. Needs JDK 17+ and Android SDK (platforms;android-34, build-tools;34.0.0).
-# Signing: set SM_KS_PASS (keystore password); SM_KS = keystore path (default sm.keystore, created if missing).
+# Signing: reads keystore.properties (storeFile/storePassword/keyAlias/keyPassword).
 set -e
 cd "$(dirname "$0")"
-: "${SM_KS_PASS:?Set SM_KS_PASS (keystore password)}"
-KS=${SM_KS:-sm.keystore}
+[ -f keystore.properties ] || { echo "keystore.properties missing" >&2; exit 1; }
+KS=$(sed -n 's/^storeFile=//p' keystore.properties)
+SM_KS_PASS=$(sed -n 's/^storePassword=//p' keystore.properties)
+KEY_ALIAS=$(sed -n 's/^keyAlias=//p' keystore.properties)
+KEY_PASS=$(sed -n 's/^keyPassword=//p' keystore.properties)
 SDK=${ANDROID_HOME:-$HOME/Android/Sdk}
 BT=$SDK/build-tools/35.0.0
 JAR=$SDK/platforms/android-35/android.jar
@@ -23,8 +26,6 @@ cp build/base.apk build/unsigned.apk
 python3 -c "import zipfile; zipfile.ZipFile('build/unsigned.apk','a',zipfile.ZIP_DEFLATED).write('build/dex/classes.dex','classes.dex')"
 $BT/zipalign -f -p 4 build/unsigned.apk build/aligned.apk
 
-[ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -alias sm -keyalg RSA -keysize 2048 \
-  -validity 10000 -storepass "$SM_KS_PASS" -keypass "$SM_KS_PASS" -dname "CN=S-Mykhailo" >/dev/null 2>&1
-$BT/apksigner sign --ks "$KS" --ks-pass env:SM_KS_PASS --key-pass env:SM_KS_PASS \
+$BT/apksigner sign --ks "$KS" --ks-pass "pass:$SM_KS_PASS" --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
   --out SM-Share.apk build/aligned.apk
 $BT/apksigner verify SM-Share.apk && ls -la SM-Share.apk
