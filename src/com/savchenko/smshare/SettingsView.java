@@ -474,6 +474,14 @@ final class SettingsView extends FrameLayout {
         invalidate();
     }
 
+    private android.graphics.drawable.GradientDrawable roundFill(Context ctx, int color, float radiusDp) {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        d.setCornerRadius(Gfx.dpf(ctx, radiusDp));
+        d.setColor(color);
+        return d;
+    }
+
     private void tintCards(ViewGroup group, Palette p) {
         for (int i = 0; i < group.getChildCount(); i++) {
             View v = group.getChildAt(i);

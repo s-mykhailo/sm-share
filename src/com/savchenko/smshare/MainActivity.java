@@ -84,6 +84,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private View tabHome, tabReceive;
     private final TextView[] tabLabels = new TextView[2];
     private final ImageView[] tabIcons = new ImageView[2];
+    private final ValueAnimator[] tabTextAnims = new ValueAnimator[2];
+    private final ValueAnimator[] tabIconAnims = new ValueAnimator[2];
     private FabView fab;
     private FrameLayout.LayoutParams fabLp;
     private PanePager pager;
@@ -142,7 +144,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         if (pager != null) pager.requestLayout();
         root.requestApplyInsets();
         if (Prefs.themeMode(this) == Prefs.MODE_AUTO) {
-            animatePaletteTo(Palette.of(palette.acc, resolveLight()));
+            animatePaletteTo(Palette.of(Prefs.accent(this), resolveLight()));
         } else {
             applyPaletteToAll();
         }
@@ -433,36 +435,52 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private void setTabActive(View tab, boolean active, boolean animate) {
         int idx = tab == tabHome ? 0 : 1;
         int to = active ? palette.acc : palette.fgMute;
-        animateColor(tabLabels[idx], to, animate);
-        animateIcon(tabIcons[idx], to, animate);
+        animateColor(idx, tabLabels[idx], to, animate);
+        animateIcon(idx, tabIcons[idx], to, animate);
     }
 
-    private void animateColor(TextView t, int to, boolean animate) {
+    private void animateColor(int idx, TextView t, int to, boolean animate) {
         if (t == null) return;
-        if (!animate || t.getCurrentTextColor() == to) { t.setTextColor(to); return; }
+        if (!animate || t.getCurrentTextColor() == to) {
+            cancelTabAnim(tabTextAnims, idx);
+            t.setTextColor(to);
+            return;
+        }
         int from = t.getCurrentTextColor();
+        cancelTabAnim(tabTextAnims, idx);
         ValueAnimator va = ValueAnimator.ofArgb(from, to);
         va.setDuration(250);
         va.addUpdateListener(a -> t.setTextColor((int) a.getAnimatedValue()));
+        tabTextAnims[idx] = va;
         va.start();
     }
 
-    private void animateIcon(ImageView iv, int to, boolean animate) {
+    private void animateIcon(int idx, ImageView iv, int to, boolean animate) {
         if (iv == null) return;
         Drawable d = iv.getDrawable();
         int from = Icons.tint(d);
         if (!animate || from == 0 || from == to) {
+            cancelTabAnim(tabIconAnims, idx);
             Icons.setTint(d, to);
             iv.invalidate();
             return;
         }
+        cancelTabAnim(tabIconAnims, idx);
         ValueAnimator va = ValueAnimator.ofArgb(from, to);
         va.setDuration(250);
         va.addUpdateListener(a -> {
             Icons.setTint(d, (int) a.getAnimatedValue());
             iv.invalidate();
         });
+        tabIconAnims[idx] = va;
         va.start();
+    }
+
+    private void cancelTabAnim(ValueAnimator[] anims, int idx) {
+        if (anims[idx] != null) {
+            anims[idx].cancel();
+            anims[idx] = null;
+        }
     }
 
     // ---------- home pane ----------
@@ -1251,7 +1269,6 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         setDot(dotLocal, nfc == null || nfc.isEnabled());
         setDot(dotDirect, true);
         setDot(dotBt, true);
-        tabBar.setBackground(Gfx.glass(this, palette, 20, false));
         if (tabLabels[0] != null) setTabActive(tabHome, paneIdx == 0, false);
         if (tabLabels[1] != null) setTabActive(tabReceive, paneIdx == 1, false);
         if (fab != null) fab.applyPalette(palette);

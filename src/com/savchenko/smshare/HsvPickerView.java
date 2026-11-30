@@ -63,8 +63,26 @@ final class HsvPickerView extends View {
     void setColor(int color) {
         Color.colorToHSV(color, hsv);
         curH = hsv[0] / 360f; curS = hsv[1]; curV = hsv[2];
-        shaderW = -1;
+        rebuildShaders();
         invalidate();
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        rebuildShaders();
+    }
+
+    private void rebuildShaders() {
+        int w = getWidth();
+        if (w == 0) return;
+        hsv[0] = curH * 360f; hsv[1] = 1f; hsv[2] = 1f;
+        int hueColor = Color.HSVToColor(hsv);
+        satShader = new LinearGradient(0, 0, w, 0, Color.WHITE, hueColor, Shader.TileMode.CLAMP);
+        hueShader = new LinearGradient(0, 0, w, 0, RAINBOW, null, Shader.TileMode.CLAMP);
+        satPaint.setShader(satShader);
+        huePaint.setShader(hueShader);
+        shaderW = w;
+        shaderHue = curH;
     }
 
     int getColor() {
@@ -80,16 +98,7 @@ final class HsvPickerView extends View {
     @Override protected void onDraw(Canvas c) {
         int w = getWidth();
         if (w == 0) return;
-        hsv[0] = curH * 360f; hsv[1] = 1f; hsv[2] = 1f;
-        int hueColor = Color.HSVToColor(hsv);
-        if (w != shaderW || curH != shaderHue) {
-            satShader = new LinearGradient(0, 0, w, 0, Color.WHITE, hueColor, Shader.TileMode.CLAMP);
-            hueShader = new LinearGradient(0, 0, w, 0, RAINBOW, null, Shader.TileMode.CLAMP);
-            satPaint.setShader(satShader);
-            huePaint.setShader(hueShader);
-            shaderW = w;
-            shaderHue = curH;
-        }
+        if (w != shaderW || curH != shaderHue) rebuildShaders();
 
         svRect.set(0, 0, w, svHeight);
         c.drawRoundRect(svRect, corner, corner, satPaint);
@@ -141,6 +150,7 @@ final class HsvPickerView extends View {
         } else if (draggingHue) {
             curH = cx / w;
         }
+        if (w != shaderW || curH != shaderHue) rebuildShaders();
         invalidate();
         if (listener != null) listener.onColorChanged(getColor());
     }

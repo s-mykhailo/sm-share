@@ -21,28 +21,32 @@ final class FadeView extends View {
     void setPalette(Palette p) {
         if (p == palette) return;
         palette = p;
-        shader = null;
+        buildShader();
         invalidate();
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
-        shader = null;
+        buildShader();
+    }
+
+    private void buildShader() {
+        int w = getWidth(), h = getHeight();
+        if (palette == null || w == 0 || h == 0) return;
+        colors[0] = palette.fadeFrom;
+        colors[1] = palette.fadeMid1;
+        colors[2] = palette.fadeMid2;
+        colors[3] = 0;
+        shader = new LinearGradient(0, 0, 0, h, colors, stops, Shader.TileMode.CLAMP);
+        paint.setShader(shader);
+        shaderW = w; shaderH = h;
     }
 
     @Override protected void onDraw(Canvas c) {
         if (palette == null) return;
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
-        if (shader == null || w != shaderW || h != shaderH) {
-            colors[0] = palette.fadeFrom;
-            colors[1] = palette.fadeMid1;
-            colors[2] = palette.fadeMid2;
-            colors[3] = 0;
-            shader = new LinearGradient(0, 0, 0, h, colors, stops, Shader.TileMode.CLAMP);
-            paint.setShader(shader);
-            shaderW = w; shaderH = h;
-        }
+        if (shader == null || w != shaderW || h != shaderH) buildShader();
         c.drawRect(0, 0, w, h, paint);
     }
 }
