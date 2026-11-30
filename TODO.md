@@ -92,3 +92,9 @@ Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) w
 - To check: settings exit speed, "+" shape, multi-file transfer in all three modes, old version <-> new version, light theme badges and switch.
 - Known: with many files the grid has no height limit, the whole pane scrolls; old versions cannot receive several files; no real backdrop blur.
 - Next: owner tests on a real phone.
+
+## 2.1.1-beta (2026-11-30), pre-release
+- DeepSeek branches scale-layout, scale-glass: rescaled UI (concept was 268px wide), file grid, glass, blobs, matrix.
+- Checked on emulator pixel8test (dark theme): main screen, 9 files, grid scroll, settings.
+- Not checked: smoothness on a real phone (priority, background is heavier), animations, light theme, Receive pane, 30 files, real transfer.
+- Next: owner tests on the phone.

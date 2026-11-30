@@ -189,7 +189,7 @@ final class SettingsView extends FrameLayout {
         LinearLayout verRow = new LinearLayout(ctx);
         verRow.setOrientation(LinearLayout.HORIZONTAL);
         verRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView ver = smallTitle(ctx, "SM Share · 2.1.0-beta");
+        TextView ver = smallTitle(ctx, "SM Share · 2.1.1-beta");
         verRow.addView(ver, new LinearLayout.LayoutParams(0, -2, 1f));
         aboutVersionBadge = badge(ctx, "Актуальна", Color().ok);
         verRow.addView(aboutVersionBadge);

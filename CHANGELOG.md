@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.1-beta — 2026-11-30
+
+Test build.
+
+- Larger interface: title, transfer cards, bottom bar, file tiles.
+- File grid fills the screen width and scrolls on its own, with a scrollbar and
+  add/remove animations.
+- Stronger glass look, much larger background blobs and matrix digits.
+- "Головна" and "Отримати" are centred in the bottom bar.
+
 ## 2.1.0-beta — 2026-11-30
 
 Test build.
