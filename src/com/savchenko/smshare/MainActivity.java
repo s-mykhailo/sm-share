@@ -1087,10 +1087,12 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             setColumnCount(FILES_GRID_COLUMNS);
             setClipChildren(false);
             setClipToPadding(false);
+            // Reserve a gutter on the right for the 4dp scrollbar so it never covers a tile.
+            setPadding(0, 0, dp(8), 0);
         }
 
         @Override protected void onMeasure(int ws, int hs) {
-            int w = MeasureSpec.getSize(ws);
+            int w = MeasureSpec.getSize(ws) - getPaddingLeft() - getPaddingRight();
             if (w > 0) {
                 gapPx = dp(8);
                 tilePx = Math.max(dp(40), (w - (FILES_GRID_COLUMNS - 1) * gapPx) / FILES_GRID_COLUMNS);
@@ -1158,33 +1160,43 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             int w = getWidth(), h = getHeight();
             int range = computeVerticalScrollRange();
             int extent = computeVerticalScrollExtent();
-            int offset = computeVerticalScrollOffset();
+            // The canvas already carries this view's scroll translation, so the viewport occupies
+            // [scrollY, scrollY + height] in canvas space. Clip and mask exactly that rect.
+            int sy = getScrollY();
             if (w <= 0 || h <= 0 || range <= extent + 1 || topShader == null) {
                 super.dispatchDraw(c);
                 return;
             }
-            int layer = c.saveLayer(0, 0, w, h, null);
+            int layer = c.saveLayer(0, sy, w, sy + h, null);
             super.dispatchDraw(c);
+            int fadeSave = c.save();
+            c.translate(0, sy);
             fadePaint.setXfermode(dstOut); // erase to transparent so the background shows through
-            if (offset > 0) {
+            if (sy > 0) {
                 fadePaint.setShader(topShader);
                 c.drawRect(0, 0, w, fadePx, fadePaint);
             }
-            if (offset + extent < range) {
+            if (sy + extent < range) {
                 fadePaint.setShader(bottomShader);
                 c.drawRect(0, h - fadePx, w, h, fadePaint);
             }
             fadePaint.setShader(null);
+            c.restoreToCount(fadeSave);
             c.restoreToCount(layer);
 
             float thumb = Math.max(barMin, extent * (float) extent / range);
             int max = range - extent;
-            float frac = max > 0 ? offset / (float) max : 0f;
-            float topY = frac * (extent - thumb);
+            float frac = max > 0 ? sy / (float) max : 0f;
+            float topY = sy + frac * (extent - thumb);
             float left = w - barInset - barW;
             barRect.set(left, topY, left + barW, topY + thumb);
             barPaint.setColor(palette != null ? palette.accAlpha(30) : 0x4D888888);
             c.drawRoundRect(barRect, barW / 2f, barW / 2f, barPaint);
+        }
+
+        @Override protected void onScrollChanged(int l, int t, int ol, int ot) {
+            super.onScrollChanged(l, t, ol, ot);
+            invalidate(); // keep the viewport clip, fades and scrollbar in sync while scrolling
         }
     }
 
