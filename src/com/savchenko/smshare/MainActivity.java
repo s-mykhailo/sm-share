@@ -693,11 +693,19 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
         col.setPadding(dp(32), dp(26), dp(32), dp(26));
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
+        a.root.setClipChildren(false);
+        activeOverlayHost.setClipChildren(false);
 
         a.pulse = new PulseIconView(this);
         a.pulse.setPalette(palette);
         a.pulse.setIcon(icon);
-        col.addView(a.pulse, dp(92), dp(92));
+        FrameLayout pulseWrap = new FrameLayout(this);
+        pulseWrap.setClipChildren(false);
+        pulseWrap.setClipToPadding(false);
+        pulseWrap.addView(a.pulse, new FrameLayout.LayoutParams(dp(180), dp(180), Gravity.CENTER));
+        col.addView(pulseWrap, dp(92), dp(92));
 
         a.title = new ThemedTextView(this, ThemedTextView.FG);
         a.title.setText(title);
@@ -747,6 +755,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private void activate(String key) {
         activeMode = key;
         ActiveMode a = activeModeFor(key);
+        fab.setVisibility(View.INVISIBLE);
+        activeOverlayHost.setElevation(dp(12));
         a.root.setVisibility(View.VISIBLE);
         a.root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
                 .setInterpolator(new OvershootInterpolator(1.1f)).start();
@@ -760,7 +770,11 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         if (activeMode == null) return;
         ActiveMode a = activeModeFor(activeMode);
         a.root.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(220)
-                .withEndAction(() -> a.root.setVisibility(View.GONE)).start();
+                .withEndAction(() -> {
+                    a.root.setVisibility(View.GONE);
+                    activeOverlayHost.setElevation(0f);
+                    if (!settingsOpen) fab.setVisibility(View.VISIBLE);
+                }).start();
         a.pulse.stopPulsing();
         activeMode = null;
     }
@@ -1167,7 +1181,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             topBar.setVisibility(View.VISIBLE);
             paneStack.setVisibility(View.VISIBLE);
             tabBar.setVisibility(View.VISIBLE);
-            fab.setVisibility(View.VISIBLE);
+            fab.setVisibility(activeMode == null ? View.VISIBLE : View.INVISIBLE);
         });
     }
 

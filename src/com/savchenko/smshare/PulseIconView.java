@@ -12,6 +12,7 @@ import android.view.animation.LinearInterpolator;
 final class PulseIconView extends View {
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint circleBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float circleRadius;
     private Drawable icon;
     private String iconName;
     private Palette palette;
@@ -22,6 +23,7 @@ final class PulseIconView extends View {
         super(ctx);
         ringPaint.setStyle(Paint.Style.STROKE);
         ringPaint.setStrokeWidth(Gfx.dpf(ctx, 1.5f));
+        circleRadius = Gfx.dpf(ctx, 46f);
     }
 
     void setPalette(Palette p) {
@@ -54,7 +56,7 @@ final class PulseIconView extends View {
     @Override protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         if (palette == null || w == 0 || h == 0) return;
-        float cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f;
+        float cx = w / 2f, cy = h / 2f, r = Math.min(circleRadius, Math.min(w, h) / 2f);
 
         circleBg.setColor(palette.accAlpha(16));
         c.drawCircle(cx, cy, r, circleBg);

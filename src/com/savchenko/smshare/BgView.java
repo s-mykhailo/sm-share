@@ -53,7 +53,6 @@ final class BgView extends View {
     private boolean framePosted = false;
 
     private long startNanos = 0, lastNanos = 0;
-    private float rainAccum = 0f;
 
     private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
         @Override public void doFrame(long frameTimeNanos) {
@@ -150,16 +149,6 @@ final class BgView extends View {
             cols[i] += speeds[i] * 7.2f * dt;
             if (cols[i] - 7 > rows && rnd.nextFloat() > 0.98f) cols[i] = (int) -(rnd.nextFloat() * 8);
         }
-        rainAccum += dt;
-        if (rainAccum >= 0.12f && rows > 0) {
-            rainAccum = 0f;
-            int flips = Math.max(1, cols.length / 12);
-            for (int k = 0; k < flips; k++) {
-                int ci = rnd.nextInt(cols.length);
-                int row = rnd.nextInt(rows);
-                glyphs[ci][row] ^= 1;
-            }
-        }
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -171,7 +160,7 @@ final class BgView extends View {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         cellPx = Gfx.dpf(getContext(), 9);
-        int n = Math.max(1, (int) Math.ceil(w / cellPx) + 2);
+        int n = Math.max(1, (int) Math.ceil(w / cellPx));
         int rows = (int) Math.ceil(h / cellPx) + 7;
         cols = new float[n];
         speeds = new float[n];
@@ -219,6 +208,8 @@ final class BgView extends View {
 
     private void drawMatrix(Canvas c, int w, int h) {
         float baseA = palette.light ? 0.46f : 0.38f;
+        matrixPaint.setTextSize(cellPx);
+        matrixPaint.setColor(palette.acc);
         int rows = glyphs.length == 0 ? 0 : glyphs[0].length;
         float span = cols.length * cellPx;
         float off = parallax % span;
@@ -235,6 +226,7 @@ final class BgView extends View {
                 if (y < -cellPx || y > h + cellPx) continue;
                 float a = baseA * (1 - k / 7f) * (k == 0 ? 1f : 0.75f);
                 matrixPaint.setAlpha(Math.round(a * 255));
+                if (rnd.nextFloat() > 0.985f) glyphs[i][row] ^= 1;
                 c.drawText(BITS[glyphs[i][row]], x + cellPx / 2f, y + cellPx, matrixPaint);
             }
         }
