@@ -189,6 +189,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         root.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         FrameLayout content = new FrameLayout(this);
+        // The FAB straddles the tab bar; never let the parent clip its ring/icon.
+        content.setClipChildren(false);
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         paneStack = buildPaneStack();
@@ -1320,6 +1322,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         tabBar.setVisibility(View.INVISIBLE);
         fab.setVisibility(View.INVISIBLE);
         settingsOpen = true;
+        // Keep the overlay above the elevated FAB while it slides away over the revealed screen.
+        settings.setElevation(dp(12));
         settings.open(palette, screenW > 0 ? screenW : root.getWidth());
     }
 
@@ -1365,7 +1369,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         paneStack.setVisibility(View.VISIBLE);
         tabBar.setVisibility(View.VISIBLE);
         fab.setVisibility(activeMode == null ? View.VISIBLE : View.INVISIBLE);
-        settings.animateClose(screenW > 0 ? screenW : root.getWidth(), null);
+        settings.animateClose(screenW > 0 ? screenW : root.getWidth(),
+                () -> settings.setElevation(0f));
     }
 
     @Override public void onThemeMode(int mode) {

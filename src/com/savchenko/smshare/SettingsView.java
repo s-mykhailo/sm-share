@@ -344,9 +344,25 @@ final class SettingsView extends FrameLayout {
     // ---------- public API ----------
 
     void setPermissions(List<PermRow> rows) {
-        lastPerms = rows;
-        rebuildPermissionViews();
+        // Opening settings refreshes the permission rows; rebuild them only when something
+        // actually changed, otherwise just re-tint the existing views.
+        if (!samePerms(lastPerms, rows) || permsContainer.getChildCount() != rows.size()) {
+            lastPerms = rows;
+            rebuildPermissionViews();
+        } else {
+            lastPerms = rows;
+        }
         retintPermissionViews();
+    }
+
+    private static boolean samePerms(List<PermRow> a, List<PermRow> b) {
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            PermRow x = a.get(i), y = b.get(i);
+            if (!x.key.equals(y.key) || !x.title.equals(y.title) || !x.desc.equals(y.desc)
+                    || x.granted != y.granted || x.actionable != y.actionable) return false;
+        }
+        return true;
     }
 
     private void retintPermissionViews() {
@@ -459,21 +475,10 @@ final class SettingsView extends FrameLayout {
         refreshSwatchSelection();
         if (aboutVersionBadge != null) {
             aboutVersionBadge.setTextColor(p.ok);
-            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-            d.setCornerRadius(Gfx.dpf(ctx, 20));
-            d.setColor(p.withAlpha(p.ok, 18));
-            aboutVersionBadge.setBackground(d);
+            aboutVersionBadge.setBackground(Gfx.glass(ctx, p, 20, false));
         }
         retintPermissionViews();
         invalidate();
-    }
-
-    private android.graphics.drawable.GradientDrawable roundFill(Context ctx, int color, float radiusDp) {
-        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        d.setCornerRadius(Gfx.dpf(ctx, radiusDp));
-        d.setColor(color);
-        return d;
     }
 
     private void tintCards(ViewGroup group, Palette p) {
@@ -578,7 +583,7 @@ final class SettingsView extends FrameLayout {
         }
 
         @Override public void applyPalette(Palette p) {
-            setBackground(roundFill(getContext(), p.withAlpha(p.fg, 7), 12));
+            setBackground(Gfx.glass(getContext(), p, 12, false));
             indicator.setBackground(Gfx.glass(getContext(), p, 9, false));
             for (int i = 0; i < 3; i++) items[i].setTextColor(i == sel ? p.fg : p.fgMute);
             invalidate();
@@ -614,7 +619,8 @@ final class SettingsView extends FrameLayout {
 
         @Override public void applyPalette(Palette p) {
             this.p = p;
-            if (p != null) trackPaint.setColor(p.withAlpha(p.fg, 14));
+            // Track is the shared glass pill; the accent is painted over it on the "on" side.
+            setBackground(Gfx.glass(getContext(), p != null ? p : Color(), 12, false));
             invalidate();
         }
 
@@ -622,10 +628,12 @@ final class SettingsView extends FrameLayout {
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) return;
             Palette pal = p != null ? p : Color();
-            int offColor = pal.withAlpha(pal.fg, 14);
-            trackPaint.setColor(Palette.lerpColor(offColor, pal.acc, pos));
             trackRect.set(0, 0, w, h);
-            c.drawRoundRect(trackRect, h / 2f, h / 2f, trackPaint);
+            if (pos > 0.02f) {
+                trackPaint.setColor(pal.acc);
+                trackPaint.setAlpha(Math.round(255 * pos));
+                c.drawRoundRect(trackRect, h / 2f, h / 2f, trackPaint);
+            }
             float inset = Gfx.dpf(getContext(), 2.5f);
             float r = h / 2f - inset;
             float cx = r + inset + (w - 2f * (r + inset)) * pos;
