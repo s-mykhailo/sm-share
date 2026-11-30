@@ -96,7 +96,7 @@ class GlassIconView extends View implements Themed {
     }
 }
 
-/** The floating "+" action button: 62dp glass circle, accent ring and plus. */
+/** The floating "+" action button: 74dp glass circle, accent ring and 30dp plus. */
 class FabView extends View implements Themed {
     private final Drawable plus;
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);

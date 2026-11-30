@@ -18,7 +18,14 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -67,13 +74,14 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private static final int REQ_PERM = 2, REQ_BT = 3, REQ_DISC = 4, REQ_INSTALL_PERM = 5;
 
     // Bottom chrome geometry, all in dp, applied on top of the navigation-bar inset exactly once.
-    private static final int TAB_BAR_HEIGHT_DP = 58;
+    private static final int TAB_BAR_HEIGHT_DP = 72;
     private static final int TAB_BAR_BOTTOM_DP = 11;   // bar sits 10-12dp above the nav inset
-    private static final int FAB_SIZE_DP = 62;
-    private static final int FAB_BOTTOM_DP = 20;       // so it rises only ~13dp above the bar
-    private static final int FAB_PAD_DP = 19;
+    private static final int FAB_SIZE_DP = 74;
+    private static final int FAB_BOTTOM_DP = 27;       // so its top rises ~18dp above the bar
+    private static final int FAB_PAD_DP = 22;          // 30dp plus icon inside the 74dp button
     private static final int FILES_GRID_COLUMNS = 4;
-    private static final int TILE_SIZE_DP = 60;
+    private static final float FILE_GRID_MAX_ROWS = 2.4f;
+    private static final int TILE_RADIUS_DP = 18;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private NfcAdapter nfc;
@@ -86,9 +94,10 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private FrameLayout root, activeOverlayHost;
     private LinearLayout modesList, homePane, recvPane, topBar, tabBar;
     private LinearLayout filesHost;
-    private GridLayout filesGrid;
-    private final List<View> tileViews = new ArrayList<>();
-    private String thumbKey;
+    private FileGrid filesGrid;
+    private FileScroller filesScroll;
+    private View detachTile;
+    private final List<TileEntry> tileEntries = new ArrayList<>();
     private boolean settingsOpen;
     private TextView modeDesc[] = new TextView[3];
     private View dotLocal, dotDirect, dotBt;
@@ -285,13 +294,13 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         TextView brand = new ThemedTextView(this, ThemedTextView.FG);
         brand.setText("SM Share");
         brand.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-        brand.setTextSize(19f);
+        brand.setTextSize(27f);
         bar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        View settingsBtn = new GlassIconView(this, Icons.SETTINGS, 8, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
+        View settingsBtn = new GlassIconView(this, Icons.SETTINGS, 11, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
         settingsBtn.setOnClickListener(v -> openSettings());
         Gfx.pressScale(settingsBtn, 0.93f);
-        bar.addView(settingsBtn, dp(32), dp(32));
+        bar.addView(settingsBtn, dp(46), dp(46));
         this.topBarBrand = brand;
         return bar;
     }
@@ -307,11 +316,60 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     private ScrollView wrapScroll(LinearLayout pane) {
-        ScrollView sv = new ScrollView(this);
-        sv.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
-        sv.setClipToPadding(false);
+        PaneViewport sv = new PaneViewport(this);
         sv.addView(pane, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return sv;
+    }
+
+    /**
+     * Outer pane scroll. Leaves vertical drags to the file grid's own scroller while it can still
+     * scroll in that direction (and never touches horizontal drags, which belong to the pager).
+     */
+    private final class PaneViewport extends ScrollView {
+        private final int slop = ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+        private boolean downInFiles;
+        private float downX, downY;
+
+        PaneViewport(Context c) {
+            super(c);
+            setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+            setClipToPadding(false);
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getX(); downY = e.getY();
+                    downInFiles = overFilesScroll(e);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (downInFiles && filesScroll != null && filesScroll.getVisibility() == View.VISIBLE) {
+                        float dx = e.getX() - downX, dy = e.getY() - downY;
+                        if (Math.abs(dy) > slop && Math.abs(dy) > Math.abs(dx)) {
+                            int dir = dy < 0 ? 1 : -1;
+                            if (filesScroll.canScrollVertically(dir)) return false;
+                        }
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    downInFiles = false;
+                    break;
+                default:
+                    break;
+            }
+            return super.onInterceptTouchEvent(e);
+        }
+
+        private boolean overFilesScroll(MotionEvent e) {
+            if (filesScroll == null || filesScroll.getVisibility() != View.VISIBLE
+                    || !filesScroll.isAttachedToWindow()) return false;
+            int[] loc = new int[2];
+            filesScroll.getLocationOnScreen(loc);
+            float x = e.getRawX(), y = e.getRawY();
+            return x >= loc[0] && x < loc[0] + filesScroll.getWidth()
+                    && y >= loc[1] && y < loc[1] + filesScroll.getHeight();
+        }
     }
 
     /** Bottom padding so pane content can scroll clear of the bar and the FAB rising over it. */
@@ -519,7 +577,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
         filesHost = new LinearLayout(this);
         filesHost.setOrientation(LinearLayout.VERTICAL);
+        filesHost.setClipChildren(false);
         pane.addView(filesHost, new LinearLayout.LayoutParams(-1, -2));
+
+        filesGrid = new FileGrid(this);
+        filesScroll = new FileScroller(this);
+        filesScroll.addView(filesGrid,
+                new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        filesScroll.setVisibility(View.GONE);
+        filesHost.addView(filesScroll, new LinearLayout.LayoutParams(-1, -2));
 
         pane.addView(sectionLabel("Як передати", dp(16)));
 
@@ -535,7 +601,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private TextView sectionLabel(String text, int topMargin) {
         TextView t = new ThemedTextView(this, ThemedTextView.MUTE);
         t.setText(text.toUpperCase());
-        t.setTextSize(10.3f);
+        t.setTextSize(13f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setLetterSpacing(0.04f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -547,39 +613,40 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private LinearLayout buildModeCard(String icon, String title, String desc, int idx, String key) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(13), dp(11), dp(13), dp(11));
+        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+        card.setMinimumHeight(dp(88));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = idx == 0 ? 0 : dp(7);
+        lp.topMargin = idx == 0 ? 0 : dp(12);
         card.setLayoutParams(lp);
         card.setTag("modecard");
-        card.setBackground(Gfx.glass(this, palette, 17, false));
+        card.setBackground(Gfx.glass(this, palette, 22, false));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        View ic = new GlassIconView(this, icon, 6, GlassIconView.CHIP, GlassIconView.ACCENT);
-        row.addView(ic, dp(28), dp(28));
+        View ic = new GlassIconView(this, icon, 10, GlassIconView.CHIP, GlassIconView.ACCENT);
+        row.addView(ic, dp(44), dp(44));
         TextView t = new ThemedTextView(this, ThemedTextView.FG);
         t.setText(title);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextSize(12.8f);
+        t.setTextSize(18f);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        tlp.leftMargin = dp(9);
+        tlp.leftMargin = dp(12);
         row.addView(t, tlp);
 
         View dot = new View(this);
-        row.addView(dot, dp(6), dp(6));
+        row.addView(dot, dp(9), dp(9));
         if (idx == 0) dotLocal = dot; else if (idx == 1) dotDirect = dot; else dotBt = dot;
 
         card.addView(row);
         TextView d = new ThemedTextView(this, ThemedTextView.MUTE);
         d.setText(desc);
-        d.setTextSize(10.5f);
-        d.setMaxLines(1);
+        d.setTextSize(14f);
+        d.setMaxLines(2);
         d.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
-        dlp.topMargin = dp(4);
+        dlp.topMargin = dp(6);
         d.setLayoutParams(dlp);
         card.addView(d);
         modeDesc[idx] = d;
@@ -606,7 +673,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private TextView recvHint(String text, int topMargin, int bottomMargin) {
         TextView t = new ThemedTextView(this, ThemedTextView.MUTE);
         t.setText(text);
-        t.setTextSize(10.9f);
+        t.setTextSize(14f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = topMargin; lp.bottomMargin = bottomMargin;
         t.setLayoutParams(lp);
@@ -617,23 +684,23 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(13), dp(13), dp(13), dp(13));
+        row.setPadding(dp(18), dp(18), dp(18), dp(18));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(8);
+        lp.bottomMargin = dp(12);
         row.setLayoutParams(lp);
         row.setTag("recvitem");
-        row.setBackground(Gfx.glass(this, palette, 16, false));
+        row.setBackground(Gfx.glass(this, palette, 22, false));
 
-        View ic = new GlassIconView(this, icon, 8, GlassIconView.CHIP, GlassIconView.ACCENT);
-        row.addView(ic, dp(32), dp(32));
+        View ic = new GlassIconView(this, icon, 11, GlassIconView.CHIP, GlassIconView.ACCENT);
+        row.addView(ic, dp(46), dp(46));
         LinearLayout txt = new LinearLayout(this);
         txt.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams txtLp = new LinearLayout.LayoutParams(-2, -2);
-        txtLp.leftMargin = dp(10);
+        txtLp.leftMargin = dp(12);
         TextView t = new ThemedTextView(this, ThemedTextView.FG);
-        t.setText(title); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextSize(12.3f);
+        t.setText(title); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextSize(17f);
         TextView d = new ThemedTextView(this, ThemedTextView.MUTE);
-        d.setText(desc); d.setTextSize(10.2f);
+        d.setText(desc); d.setTextSize(14f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2);
         dlp.topMargin = dp(2);
         d.setLayoutParams(dlp);
@@ -652,11 +719,11 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(24), 0, dp(18), 0);
-        bar.setBackground(Gfx.glass(this, palette, 20, false));
+        bar.setBackground(Gfx.glass(this, palette, 26, false));
 
         tabHome = tab(Icons.HOME, "Головна");
         tabHome.setOnClickListener(v -> setPane(0));
-        bar.addView(tabHome, new LinearLayout.LayoutParams(dp(54), -1));
+        bar.addView(tabHome, new LinearLayout.LayoutParams(-2, -1));
         tabIcons[0] = (ImageView) ((LinearLayout) tabHome).getChildAt(0);
         tabLabels[0] = (TextView) ((LinearLayout) tabHome).getChildAt(1);
 
@@ -668,7 +735,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
         tabReceive = tab(Icons.RECEIVE, "Отримати");
         tabReceive.setOnClickListener(v -> setPane(1));
-        bar.addView(tabReceive, new LinearLayout.LayoutParams(dp(54), -1));
+        bar.addView(tabReceive, new LinearLayout.LayoutParams(-2, -1));
         tabIcons[1] = (ImageView) ((LinearLayout) tabReceive).getChildAt(0);
         tabLabels[1] = (TextView) ((LinearLayout) tabReceive).getChildAt(1);
         return bar;
@@ -677,17 +744,20 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private LinearLayout tab(String icon, String label) {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
-        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        // CENTER (not CENTER_HORIZONTAL): the icon+label group must sit in the middle of the bar.
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(6), 0, dp(6), 0);
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(Icons.drawable(icon, palette.fgMute));
-        t.addView(iv, dp(18), dp(18));
+        t.addView(iv, dp(27), dp(27));
         TextView tv = new TextView(this);
         tv.setText(label);
-        tv.setTextSize(9.3f);
+        tv.setTextSize(13f);
+        tv.setSingleLine(true);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(palette.fgMute);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.topMargin = dp(3);
+        lp.topMargin = dp(2);
         tv.setLayoutParams(lp);
         t.addView(tv);
         return t;
@@ -842,45 +912,96 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             modeDesc[2].setText("Без Wi-Fi, повільніше (~0.2 МБ/с)");
         }
 
-        List<Share.Item> items = Share.items();
-        String key = selectionKey(items);
-        if (filesHost != null && !key.equals(thumbKey)) {
-            thumbKey = key;
-            rebuildFiles(items);
-        }
+        if (filesHost != null) syncFiles(Share.items());
     }
 
-    /** Stable description of the whole selection; any add/remove/rename rebuilds the grid once. */
-    private static String selectionKey(List<Share.Item> items) {
-        if (items.isEmpty()) return "none";
-        StringBuilder sb = new StringBuilder();
+    private static String itemKey(Share.Item it) {
+        String base = it.uri != null ? it.uri.toString()
+                : (it.file != null ? it.file.getAbsolutePath() : "");
+        return base + '|' + it.name + '|' + it.size;
+    }
+
+    private static final class TileEntry {
+        final String key;
+        final View view;
+        TileEntry(String key, View view) { this.key = key; this.view = view; }
+    }
+
+    /**
+     * Diffs the selection against the tiles already on screen: unchanged tiles are reused (and
+     * never replay the entrance animation), new ones pop in, removed ones shrink and fade out.
+     * The scroller itself is never recreated, so its scroll position survives removals.
+     */
+    private void syncFiles(List<Share.Item> items) {
+        if (filesGrid == null || filesScroll == null) return;
+        if (items.isEmpty()) {
+            for (TileEntry e : tileEntries) animateTileOut(e.view);
+            tileEntries.clear();
+            if (detachTile != null) {
+                filesGrid.removeView(detachTile);
+                detachTile = null;
+            }
+            if (filesScroll.getVisibility() == View.VISIBLE) {
+                // Hide only once the last exit animation is done and nothing was re-added.
+                filesScroll.postDelayed(() -> {
+                    if (Share.items().isEmpty() && tileEntries.isEmpty()
+                            && filesGrid.getChildCount() == 0) filesScroll.setVisibility(View.GONE);
+                }, 200);
+            }
+            return;
+        }
+        if (filesScroll.getVisibility() != View.VISIBLE) filesScroll.setVisibility(View.VISIBLE);
+        if (detachTile == null) detachTile = buildDetachTile();
+
+        boolean[] used = new boolean[tileEntries.size()];
+        List<TileEntry> ordered = new ArrayList<>();
+        List<View> fresh = new ArrayList<>();
         for (Share.Item it : items) {
-            sb.append(it.uri).append('|').append(it.name).append('|')
-                    .append(it.size).append('|').append(it.mime).append('\n');
+            String k = itemKey(it);
+            int found = -1;
+            for (int j = 0; j < tileEntries.size(); j++) {
+                if (!used[j] && tileEntries.get(j).key.equals(k)) { found = j; break; }
+            }
+            if (found >= 0) {
+                used[found] = true;
+                ordered.add(tileEntries.get(found));
+            } else {
+                View v = buildThumb(it, k);
+                ordered.add(new TileEntry(k, v));
+                fresh.add(v);
+            }
         }
-        return sb.toString();
+        for (int j = 0; j < tileEntries.size(); j++) {
+            if (!used[j]) animateTileOut(tileEntries.get(j).view);
+        }
+        tileEntries.clear();
+        tileEntries.addAll(ordered);
+
+        if (detachTile.getParent() == filesGrid) filesGrid.removeView(detachTile);
+        for (View v : fresh) filesGrid.addView(v);
+        filesGrid.addView(detachTile);
+
+        for (View v : fresh) popIn(v);
+        Themed.applyTree(filesGrid, palette);
     }
 
-    private void rebuildFiles(List<Share.Item> items) {
-        filesHost.removeAllViews();
-        tileViews.clear();
-        // Empty selection: leave the plain empty area (no "pick a file" button), as at launch.
-        if (items.isEmpty()) return;
+    private void popIn(View v) {
+        v.setAlpha(0f);
+        v.setScaleX(0.5f);
+        v.setScaleY(0.5f);
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(250)
+                .setInterpolator(new OvershootInterpolator(1.5f)).start();
+    }
 
-        filesGrid = new GridLayout(this);
-        filesGrid.setColumnCount(FILES_GRID_COLUMNS);
-        filesGrid.setClipChildren(false);
-        filesGrid.setClipToPadding(false);
-        for (int i = 0; i < items.size(); i++) {
-            View tile = buildThumb(items.get(i), i);
-            tileViews.add(tile);
-            filesGrid.addView(tile);
-        }
-        View detach = buildDetachTile();
-        tileViews.add(detach);
-        filesGrid.addView(detach);
-        filesHost.addView(filesGrid, new LinearLayout.LayoutParams(-1, -2));
-        Themed.applyTree(filesGrid, palette);
+    private void animateTileOut(View v) {
+        v.animate().cancel();
+        v.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(180)
+                .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .withEndAction(() -> {
+                    if (v.getParent() == filesGrid) filesGrid.removeView(v);
+                    if (tileEntries.isEmpty() && filesGrid.getChildCount() == 0)
+                        filesScroll.setVisibility(View.GONE);
+                }).start();
     }
 
     private void setDot(View dot, boolean ok) {
@@ -891,11 +1012,11 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         dot.setBackground(d);
     }
 
-    private View buildThumb(final Share.Item item, final int index) {
+    private View buildThumb(final Share.Item item, final String key) {
         FrameLayout t = new FrameLayout(this);
         t.setClipChildren(false);
         t.setClipToPadding(false);
-        t.setBackground(Gfx.glass(this, palette, 13, true));
+        t.setBackground(Gfx.glass(this, palette, TILE_RADIUS_DP, true));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -903,36 +1024,44 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         TextView extTv = new ThemedTextView(this, ThemedTextView.FG);
         extTv.setText(extOf(item.name));
         extTv.setTypeface(Typeface.DEFAULT_BOLD);
-        extTv.setTextSize(9.2f);
+        extTv.setTextSize(14f);
         extTv.setGravity(Gravity.CENTER);
         extTv.setSingleLine(true);
         extTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(extTv);
         TextView szTv = new ThemedTextView(this, ThemedTextView.MUTE);
         szTv.setText(item.size >= 0 ? human(item.size) : "");
-        szTv.setTextSize(7.8f);
+        szTv.setTextSize(11f);
         szTv.setGravity(Gravity.CENTER);
         szTv.setSingleLine(true);
         col.addView(szTv);
         FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        colLp.leftMargin = dp(9);
-        colLp.rightMargin = dp(9);
+        colLp.leftMargin = dp(12);
+        colLp.rightMargin = dp(12);
         t.addView(col, colLp);
 
-        // Remove button lives inside the tile so it is never clipped by the grid cell.
+        // 24dp remove button in a 32dp touch target. Removal is by key, not index, because
+        // unchanged tile views are reused across refreshes.
+        FrameLayout rmHit = new FrameLayout(this);
         GlassIconView rm = new GlassIconView(this, Icons.CLOSE, 5, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
-        rm.setOnClickListener(v -> removeItem(index));
-        FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(18), dp(18));
+        rmHit.addView(rm, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        rmHit.setOnClickListener(v -> removeItemByKey(key));
+        FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(32), dp(32));
         rmLp.gravity = Gravity.TOP | Gravity.END;
-        rmLp.topMargin = dp(1); rmLp.rightMargin = dp(1);
-        t.addView(rm, rmLp);
+        t.addView(rmHit, rmLp);
 
-        GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-        glp.width = dp(TILE_SIZE_DP); glp.height = dp(TILE_SIZE_DP);
-        glp.setMargins(dp(3), dp(3), dp(3), dp(3));
-        t.setLayoutParams(glp);
+        t.setClickable(true); // consume taps so press-scale always gets its ACTION_UP
+        t.setLayoutParams(filesGrid.defaultTileParams());
+        Gfx.pressScale(t, 0.95f);
         return t;
+    }
+
+    private void removeItemByKey(String key) {
+        List<Share.Item> current = Share.items();
+        for (int i = 0; i < current.size(); i++) {
+            if (itemKey(current.get(i)).equals(key)) { removeItem(i); return; }
+        }
     }
 
     /** Last grid tile: same glass tile with a cross, detaches the whole selection. */
@@ -940,16 +1069,123 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         FrameLayout t = new FrameLayout(this);
         t.setClipChildren(false);
         t.setClipToPadding(false);
-        t.setBackground(Gfx.glass(this, palette, 13, true));
-        GlassIconView cross = new GlassIconView(this, Icons.CLOSE, 4, GlassIconView.NONE, GlassIconView.FG_DIM);
-        t.addView(cross, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
+        t.setBackground(Gfx.glass(this, palette, TILE_RADIUS_DP, true));
+        GlassIconView cross = new GlassIconView(this, Icons.CLOSE, 0, GlassIconView.NONE, GlassIconView.FG_DIM);
+        t.addView(cross, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
         t.setOnClickListener(v -> confirmDetachAll());
         Gfx.pressScale(t, 0.95f);
-        GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-        glp.width = dp(TILE_SIZE_DP); glp.height = dp(TILE_SIZE_DP);
-        glp.setMargins(dp(3), dp(3), dp(3), dp(3));
-        t.setLayoutParams(glp);
+        t.setLayoutParams(filesGrid.defaultTileParams());
         return t;
+    }
+
+    /** 4 equal columns that fill the available width; gap only between tiles. */
+    private final class FileGrid extends GridLayout {
+        private int tilePx, gapPx;
+
+        FileGrid(Context c) {
+            super(c);
+            setColumnCount(FILES_GRID_COLUMNS);
+            setClipChildren(false);
+            setClipToPadding(false);
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws);
+            if (w > 0) {
+                gapPx = dp(8);
+                tilePx = Math.max(dp(40), (w - (FILES_GRID_COLUMNS - 1) * gapPx) / FILES_GRID_COLUMNS);
+                for (int i = 0; i < getChildCount(); i++) {
+                    ViewGroup.LayoutParams lp = getChildAt(i).getLayoutParams();
+                    if (lp instanceof GridLayout.LayoutParams) {
+                        GridLayout.LayoutParams g = (GridLayout.LayoutParams) lp;
+                        g.width = tilePx;
+                        g.height = tilePx;
+                        g.leftMargin = (i % FILES_GRID_COLUMNS == 0) ? 0 : gapPx;
+                        g.rightMargin = 0;
+                        g.topMargin = i >= FILES_GRID_COLUMNS ? gapPx : 0;
+                        g.bottomMargin = 0;
+                    }
+                }
+            }
+            super.onMeasure(ws, hs);
+        }
+
+        GridLayout.LayoutParams defaultTileParams() {
+            return (GridLayout.LayoutParams) generateDefaultLayoutParams();
+        }
+
+        int rowPitch() { return tilePx + gapPx; }
+    }
+
+    /**
+     * The file grid's own vertical scroller: height capped at ~2.4 rows, a permanent 4dp accent
+     * scrollbar and soft fading edges on the sides that still have content.
+     */
+    private final class FileScroller extends ScrollView {
+        private final Paint fadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF barRect = new RectF();
+        private final PorterDuffXfermode dstOut = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
+        private final int fadePx = dp(18), barW = dp(4), barInset = dp(2), barMin = dp(24);
+        private LinearGradient topShader, bottomShader;
+
+        FileScroller(Context c) {
+            super(c);
+            setVerticalScrollBarEnabled(false);
+            setVerticalFadingEdgeEnabled(false);
+            setFillViewport(false);
+            setClipToPadding(false);
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            topShader = new LinearGradient(0, 0, 0, fadePx,
+                    new int[]{0xFFFFFFFF, 0}, null, Shader.TileMode.CLAMP);
+            bottomShader = new LinearGradient(0, h - fadePx, 0, h,
+                    new int[]{0, 0xFFFFFFFF}, null, Shader.TileMode.CLAMP);
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            super.onMeasure(ws, hs);
+            int pitch = filesGrid != null ? filesGrid.rowPitch() : 0;
+            if (pitch > 0) {
+                int cap = Math.round(pitch * FILE_GRID_MAX_ROWS);
+                if (getMeasuredHeight() > cap) setMeasuredDimension(getMeasuredWidth(), cap);
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            int range = computeVerticalScrollRange();
+            int extent = computeVerticalScrollExtent();
+            int offset = computeVerticalScrollOffset();
+            if (w <= 0 || h <= 0 || range <= extent + 1 || topShader == null) {
+                super.dispatchDraw(c);
+                return;
+            }
+            int layer = c.saveLayer(0, 0, w, h, null);
+            super.dispatchDraw(c);
+            fadePaint.setXfermode(dstOut); // erase to transparent so the background shows through
+            if (offset > 0) {
+                fadePaint.setShader(topShader);
+                c.drawRect(0, 0, w, fadePx, fadePaint);
+            }
+            if (offset + extent < range) {
+                fadePaint.setShader(bottomShader);
+                c.drawRect(0, h - fadePx, w, h, fadePaint);
+            }
+            fadePaint.setShader(null);
+            c.restoreToCount(layer);
+
+            float thumb = Math.max(barMin, extent * (float) extent / range);
+            int max = range - extent;
+            float frac = max > 0 ? offset / (float) max : 0f;
+            float topY = frac * (extent - thumb);
+            float left = w - barInset - barW;
+            barRect.set(left, topY, left + barW, topY + thumb);
+            barPaint.setColor(palette != null ? palette.accAlpha(30) : 0x4D888888);
+            c.drawRoundRect(barRect, barW / 2f, barW / 2f, barPaint);
+        }
     }
 
     private void removeItem(int index) {
@@ -1448,19 +1684,24 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private void applyPaletteToAll() {
         if (bg != null) bg.setPalette(palette);
         if (fade != null) fade.setPalette(palette);
-        if (tabBar != null) tabBar.setBackground(Gfx.glass(this, palette, 20, false));
+        if (tabBar != null) tabBar.setBackground(Gfx.glass(this, palette, 26, false));
         if (modesList != null) {
             for (int i = 0; i < modesList.getChildCount(); i++) {
-                modesList.getChildAt(i).setBackground(Gfx.glass(this, palette, 17, false));
+                modesList.getChildAt(i).setBackground(Gfx.glass(this, palette, 22, false));
             }
         }
         if (recvPane != null) {
             for (int i = 0; i < recvPane.getChildCount(); i++) {
                 View v = recvPane.getChildAt(i);
-                if ("recvitem".equals(v.getTag())) v.setBackground(Gfx.glass(this, palette, 16, false));
+                if ("recvitem".equals(v.getTag())) v.setBackground(Gfx.glass(this, palette, 22, false));
             }
         }
-        for (View tile : tileViews) tile.setBackground(Gfx.glass(this, palette, 13, true));
+        if (filesGrid != null) {
+            for (int i = 0; i < filesGrid.getChildCount(); i++) {
+                filesGrid.getChildAt(i).setBackground(Gfx.glass(this, palette, TILE_RADIUS_DP, true));
+            }
+        }
+        if (filesScroll != null) filesScroll.invalidate();
         ActiveMode[] modes = {activeLocal, activeDirect, activeBt};
         for (ActiveMode a : modes) {
             if (a == null) continue;

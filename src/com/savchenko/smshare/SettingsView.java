@@ -90,7 +90,7 @@ final class SettingsView extends FrameLayout {
         TextView title = new ThemedTextView(ctx, ThemedTextView.FG);
         title.setText("Налаштування");
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        title.setTextSize(16.8f);
+        title.setTextSize(17.8f);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
         tlp.leftMargin = Gfx.dp(ctx, 10);
         topBar.addView(title, tlp);
@@ -231,7 +231,7 @@ final class SettingsView extends FrameLayout {
         aboutCheckBtn = new ThemedTextView(ctx, ThemedTextView.ACC);
         aboutCheckBtn.setText("Перевірити зараз");
         aboutCheckBtn.setGravity(Gravity.CENTER);
-        aboutCheckBtn.setTextSize(12.2f);
+        aboutCheckBtn.setTextSize(13.2f);
         aboutCheckBtn.setTypeface(Typeface.DEFAULT_BOLD);
         aboutCheckBtn.setPadding(0, Gfx.dp(ctx, 12), 0, Gfx.dp(ctx, 12));
         aboutCheckBtn.setOnClickListener(v -> {
@@ -270,7 +270,7 @@ final class SettingsView extends FrameLayout {
         TextView t = new ThemedTextView(ctx, ThemedTextView.FG);
         t.setText(s);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextSize(13.1f);
+        t.setTextSize(14.1f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.bottomMargin = Gfx.dp(ctx, 10);
         t.setLayoutParams(lp);
@@ -281,14 +281,14 @@ final class SettingsView extends FrameLayout {
         TextView t = new ThemedTextView(ctx, ThemedTextView.FG);
         t.setText(s);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextSize(12.5f);
+        t.setTextSize(13.5f);
         return t;
     }
 
     private TextView desc(Context ctx, String s) {
         TextView t = new ThemedTextView(ctx, ThemedTextView.MUTE);
         t.setText(s);
-        t.setTextSize(10.9f);
+        t.setTextSize(11.9f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.topMargin = Gfx.dp(ctx, 1);
         t.setLayoutParams(lp);
@@ -298,7 +298,7 @@ final class SettingsView extends FrameLayout {
     private TextView sectionLabel(Context ctx, String s) {
         TextView t = new ThemedTextView(ctx, ThemedTextView.MUTE);
         t.setText(s.toUpperCase());
-        t.setTextSize(11.5f);
+        t.setTextSize(12.5f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setLetterSpacing(0.04f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -332,7 +332,7 @@ final class SettingsView extends FrameLayout {
         TextView t = new TextView(ctx);
         t.setText(text);
         t.setTextColor(fg);
-        t.setTextSize(9.6f);
+        t.setTextSize(10.6f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         int px = Gfx.dp(ctx, 8), py = Gfx.dp(ctx, 4);
         t.setPadding(px, py, px, py);
@@ -514,7 +514,7 @@ final class SettingsView extends FrameLayout {
                 TextView seg = new TextView(ctx);
                 seg.setText(labels[i]);
                 seg.setGravity(Gravity.CENTER);
-                seg.setTextSize(11.5f);
+                seg.setTextSize(12.5f);
                 seg.setTypeface(Typeface.DEFAULT_BOLD);
                 seg.setPadding(0, Gfx.dp(ctx, 7), 0, Gfx.dp(ctx, 7));
                 seg.setOnClickListener(v -> { setSelected(mode, true); cb.onThemeMode(mode); });
