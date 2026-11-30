@@ -89,14 +89,19 @@ final class BgView extends View {
     private final Path glassClip = new Path();
     private boolean structureDirty = true;
     private boolean positionDirty = true;
-    private boolean forceCollect = true;
     private int frameNo;
-    private int lastCollectFrame = -100;
     private final Rect visRect = new Rect();
+    private final Rect fullRect = new Rect();
     private final int[] bgLoc = new int[2];
     private final int[] viewLoc = new int[2];
+    private final int[] rootLoc = new int[2];
+    private final float[] cornerRadii = new float[8];
+    private final RectF fullLocal = new RectF();
+    private final Path tmpClipPath = new Path();
+    private final Path viewportPath = new Path();
     private ViewTreeObserver.OnScrollChangedListener scrollListener;
     private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
+    private boolean listenersAttached;
 
     private long startNanos = 0, lastNanos = 0;
 
@@ -141,7 +146,7 @@ final class BgView extends View {
 
     void setMatrixOn(boolean on) {
         matrixOn = on;
-        if (on) { structureDirty = true; positionDirty = true; forceCollect = true; }
+        if (on) { structureDirty = true; positionDirty = true; }
         invalidate();
     }
 
@@ -195,7 +200,6 @@ final class BgView extends View {
         if (w > 0) buildBlobMasks(w);
         structureDirty = true;
         positionDirty = true;
-        forceCollect = true;
     }
 
     private void setupMatrix() {
@@ -260,8 +264,15 @@ final class BgView extends View {
         return glassRegions.get(i);
     }
 
-    /** Recomputes cached panel rects and the clip path without allocating (after warm-up). */
+    /**
+     * Recomputes cached panel rects and the clip path without allocating (after warm-up).
+     * Each rect is intersected with the view's visible portion, so nested ScrollView/GridLayout
+     * content is clipped to its actual viewport instead of its unscrolled bounds.
+     */
     private void refreshGlassRegions() {
+        View root = getRootView();
+        if (root != null) root.getLocationOnScreen(rootLoc);
+        else { rootLoc[0] = 0; rootLoc[1] = 0; }
         getLocationOnScreen(bgLoc);
         glassClip.reset();
         int out = 0;
@@ -271,20 +282,48 @@ final class BgView extends View {
             if (!(d instanceof Gfx.GlassDrawable)) continue;
             if (!v.isShown() || v.getAlpha() < 0.02f) continue;
             if (!v.getGlobalVisibleRect(visRect)) continue;
+            // getGlobalVisibleRect is in the root's coordinates; map it to screen coords.
+            visRect.offset(rootLoc[0], rootLoc[1]);
             v.getLocationOnScreen(viewLoc);
-            float left = viewLoc[0] - bgLoc[0];
-            float top = viewLoc[1] - bgLoc[1];
-            float right = left + v.getWidth();
-            float bottom = top + v.getHeight();
-            visRect.set(viewLoc[0], viewLoc[1], viewLoc[0] + v.getWidth(), viewLoc[1] + v.getHeight());
+            fullRect.set(viewLoc[0], viewLoc[1],
+                    viewLoc[0] + v.getWidth(), viewLoc[1] + v.getHeight());
+            if (!visRect.intersect(fullRect)) continue;
             if (coveredByOpaqueSibling(v, visRect)) continue;
             Gfx.GlassDrawable gd = (Gfx.GlassDrawable) d;
             GlassRegion r = regionAt(out);
-            r.rect.set(left, top, right, bottom);
+            r.rect.set(visRect.left - bgLoc[0], visRect.top - bgLoc[1],
+                    visRect.right - bgLoc[0], visRect.bottom - bgLoc[1]);
             r.radius = gd.cornerRadiusPx();
             r.oval = gd.isOvalShape();
-            if (r.oval) glassClip.addOval(r.rect, Path.Direction.CW);
-            else glassClip.addRoundRect(r.rect, r.radius, r.radius, Path.Direction.CW);
+            boolean clipped = visRect.left > fullRect.left || visRect.top > fullRect.top
+                    || visRect.right < fullRect.right || visRect.bottom < fullRect.bottom;
+            float rad = Math.min(r.radius,
+                    Math.min(r.rect.width(), r.rect.height()) * 0.5f);
+            if (r.oval && clipped) {
+                fullLocal.set(fullRect.left - bgLoc[0], fullRect.top - bgLoc[1],
+                        fullRect.right - bgLoc[0], fullRect.bottom - bgLoc[1]);
+                tmpClipPath.reset();
+                tmpClipPath.addOval(fullLocal, Path.Direction.CW);
+                viewportPath.reset();
+                viewportPath.addRect(r.rect, Path.Direction.CW);
+                tmpClipPath.op(viewportPath, Path.Op.INTERSECT);
+                glassClip.addPath(tmpClipPath);
+            } else if (r.oval) {
+                glassClip.addOval(r.rect, Path.Direction.CW);
+            } else if (clipped) {
+                // Square off the corners that the viewport cut, keep the real rounded ones.
+                boolean leftCut = visRect.left > fullRect.left;
+                boolean topCut = visRect.top > fullRect.top;
+                boolean rightCut = visRect.right < fullRect.right;
+                boolean bottomCut = visRect.bottom < fullRect.bottom;
+                cornerRadii[0] = cornerRadii[1] = (leftCut || topCut) ? 0f : rad;
+                cornerRadii[2] = cornerRadii[3] = (rightCut || topCut) ? 0f : rad;
+                cornerRadii[4] = cornerRadii[5] = (rightCut || bottomCut) ? 0f : rad;
+                cornerRadii[6] = cornerRadii[7] = (leftCut || bottomCut) ? 0f : rad;
+                glassClip.addRoundRect(r.rect, cornerRadii, Path.Direction.CW);
+            } else {
+                glassClip.addRoundRect(r.rect, rad, rad, Path.Direction.CW);
+            }
             out++;
         }
         glassCount = out;
@@ -331,25 +370,33 @@ final class BgView extends View {
         return false;
     }
 
-    @Override protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
+    /** Scroll (any view, including nested ScrollViews) and layout invalidate the cached rects. */
+    private void attachListeners() {
+        if (listenersAttached) return;
         ViewTreeObserver vto = getViewTreeObserver();
+        if (!vto.isAlive()) return;
         if (scrollListener == null) scrollListener = () -> positionDirty = true;
         if (layoutListener == null) layoutListener = () -> { structureDirty = true; positionDirty = true; };
-        if (vto.isAlive()) {
-            vto.addOnScrollChangedListener(scrollListener);
-            vto.addOnGlobalLayoutListener(layoutListener);
-        }
+        vto.addOnScrollChangedListener(scrollListener);
+        vto.addOnGlobalLayoutListener(layoutListener);
+        listenersAttached = true;
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        attachListeners();
         structureDirty = true;
         positionDirty = true;
-        forceCollect = true;
     }
 
     @Override protected void onDetachedFromWindow() {
-        ViewTreeObserver vto = getViewTreeObserver();
-        if (vto.isAlive()) {
-            vto.removeOnScrollChangedListener(scrollListener);
-            vto.removeOnGlobalLayoutListener(layoutListener);
+        if (listenersAttached) {
+            ViewTreeObserver vto = getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnScrollChangedListener(scrollListener);
+                vto.removeOnGlobalLayoutListener(layoutListener);
+            }
+            listenersAttached = false;
         }
         glassViews.clear();
         glassRegions.clear();
@@ -392,11 +439,12 @@ final class BgView extends View {
 
         if (matrixOn && glyphs != null) {
             frameNo++;
-            if (structureDirty && (forceCollect || frameNo - lastCollectFrame >= 8)) {
+            attachListeners();
+            // Re-collect on every layout change (runtime-added trees, e.g. the file grid after
+            // the picker returns) and periodically as a fallback.
+            if (structureDirty || frameNo % 15 == 0) {
                 collectGlassViews();
                 structureDirty = false;
-                forceCollect = false;
-                lastCollectFrame = frameNo;
                 positionDirty = true;
             }
             // Safety refresh also catches translation animations (settings slide, overlays)
