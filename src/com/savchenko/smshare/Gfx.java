@@ -24,10 +24,10 @@ final class Gfx {
     }
 
     /**
-     * A translucent rounded "glass" panel background: fill + 1dp border, matching Palette tokens.
-     * The concrete drawable layers a diagonal sheen, an inset top highlight and a light-catching
-     * border (bright top, faint bottom) so the low-alpha fill reads as frosted glass without a
-     * per-frame backdrop blur. Gradients are rebuilt only when the bounds change.
+     * A translucent rounded "glass" panel background: fill + 1.2dp border, matching Palette tokens.
+     * The concrete drawable layers a diagonal sheen, a bright top light edge, an inset highlight
+     * and a light-catching border (bright top, faint bottom) so the low-alpha fill reads as frosted
+     * glass without a per-frame backdrop blur. Gradients are rebuilt only when the bounds change.
      */
     static GradientDrawable glass(Context c, Palette p, float radiusDp, boolean strong) {
         return new GlassDrawable(c, p, radiusDp, strong, false);
@@ -46,20 +46,23 @@ final class Gfx {
         private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint gleamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bounds = new RectF();
         private final RectF tmp = new RectF();
         private float builtLeft, builtTop, builtRight, builtBottom;
         private boolean built;
+        private float gleamInset;
 
         private GlassDrawable(Context c, Palette p, float radiusDp, boolean strong, boolean oval) {
             this.oval = oval;
             this.light = p.light;
             radiusPx = dpf(c, radiusDp);
-            hairline = dpf(c, 1f);
-            shadowDrop = dpf(c, 1.5f);
-            borderTop = p.panelBd;
-            borderBottom = scaleAlpha(p.panelBd, 0.34f);
+            hairline = dpf(c, 1.2f);
+            shadowDrop = dpf(c, 2.5f);
+            // Bright light-catching top border that fades to a faint bottom edge.
+            borderTop = light ? 0xE8FFFFFF : 0x5CFFFFFF;
+            borderBottom = light ? 0x26FFFFFF : 0x12FFFFFF;
             highlight = p.panelHi;
             shadowColor = p.panelShadow;
 
@@ -75,31 +78,46 @@ final class Gfx {
             borderPaint.setStrokeWidth(hairline);
             highlightPaint.setStyle(Paint.Style.STROKE);
             highlightPaint.setStrokeWidth(hairline);
+            gleamPaint.setStyle(Paint.Style.STROKE);
+            gleamPaint.setStrokeWidth(dpf(c, 1.4f));
+            gleamInset = hairline * 1.4f;
             shadowPaint.setStyle(Paint.Style.STROKE);
             shadowPaint.setColor(shadowColor);
         }
 
-        private static int scaleAlpha(int color, float f) {
-            int a = Math.round(((color >>> 24) & 0xFF) * f);
-            return (a << 24) | (color & 0x00FFFFFF);
-        }
+        /** Corner radius in pixels; 0 for the circular variant. Used to cut matrix holes. */
+        float cornerRadiusPx() { return radiusPx; }
+
+        /** True for the circular glass variant (e.g. the FAB / icon circles). */
+        boolean isOvalShape() { return oval; }
 
         private void build(Rect b) {
             bounds.set(b);
             builtLeft = b.left; builtTop = b.top; builtRight = b.right; builtBottom = b.bottom;
-            // subtle diagonal sheen: strongest at the top-left, gone by the bottom-right
-            int sheenHi = (light ? 0x2A : 0x14) << 24 | 0x00FFFFFF;
-            int sheenMid = (light ? 0x0A : 0x05) << 24 | 0x00FFFFFF;
+            // noticeable diagonal sheen: strongest at the top-left, gone by the bottom-right
+            int sheenHi = (light ? 0x3C : 0x26) << 24 | 0x00FFFFFF;
+            int sheenMid = (light ? 0x16 : 0x0C) << 24 | 0x00FFFFFF;
             sheenPaint.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
                     new int[]{sheenHi, sheenMid, 0x00FFFFFF}, new float[]{0f, 0.42f, 1f},
                     Shader.TileMode.CLAMP));
             // border: brightest at the top edge, fainter towards the bottom
             borderPaint.setShader(new LinearGradient(0, b.top, 0, b.bottom,
                     new int[]{borderTop, borderBottom}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-            // 1dp inner highlight hugging the top edge, fading out around the sides
-            highlightPaint.setShader(new LinearGradient(0, b.top, 0, b.top + (b.bottom - b.top) * 0.6f,
+            // inner highlight hugging the top edge, fading out towards the middle
+            highlightPaint.setShader(new LinearGradient(0, b.top, 0, b.top + (b.bottom - b.top) * 0.62f,
                     new int[]{highlight, highlight & 0x00FFFFFF}, new float[]{0f, 1f},
                     Shader.TileMode.CLAMP));
+            // bright horizontal light edge just under the top border (rect panels only)
+            float gr = Math.max(0f, radiusPx * 0.6f);
+            int gleam = light ? 0xC0FFFFFF : 0x5AFFFFFF;
+            if (b.right - gr > b.left + gr) {
+                gleamPaint.setShader(new LinearGradient(b.left + gr, 0, b.right - gr, 0,
+                        new int[]{0x00FFFFFF, gleam, gleam, 0x00FFFFFF},
+                        new float[]{0f, 0.18f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+            } else {
+                gleamPaint.setShader(null);
+                gleamPaint.setColor(gleam);
+            }
             built = true;
         }
 
@@ -125,19 +143,25 @@ final class Gfx {
             float hiRadius = Math.max(0f, radiusPx - hairline * 1.5f);
             if (oval) c.drawOval(tmp, highlightPaint);
             else c.drawRoundRect(tmp, hiRadius, hiRadius, highlightPaint);
+
+            if (!oval) {
+                float y = bounds.top + gleamInset;
+                c.drawLine(bounds.left + Math.max(0f, radiusPx * 0.6f), y,
+                        bounds.right - Math.max(0f, radiusPx * 0.6f), y, gleamPaint);
+            }
         }
 
         /** Soft violet shadow (light theme): a few expanding strokes just outside the shape edge. */
         private void drawShadow(Canvas c) {
             int baseAlpha = shadowColor >>> 24;
-            shadowPaint.setAlpha(Math.max(1, baseAlpha / 6));
-            float spread = hairline * 2f;
+            shadowPaint.setAlpha(Math.max(2, baseAlpha / 4));
+            float spread = hairline * 2.4f;
             for (int i = 3; i >= 1; i--) {
                 float grow = spread * i;
                 tmp.set(bounds);
                 tmp.inset(-grow, -grow);
                 tmp.offset(0f, shadowDrop);
-                shadowPaint.setStrokeWidth(grow);
+                shadowPaint.setStrokeWidth(grow * 1.4f);
                 float r = Math.max(0f, radiusPx + grow);
                 if (oval) c.drawOval(tmp, shadowPaint);
                 else c.drawRoundRect(tmp, r, r, shadowPaint);

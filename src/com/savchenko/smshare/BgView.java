@@ -2,13 +2,24 @@ package com.savchenko.smshare;
 
 import android.animation.TimeInterpolator;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.Choreographer;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.animation.AccelerateDecelerateInterpolator;
 
 import java.util.ArrayList;
@@ -19,21 +30,37 @@ import java.util.Random;
  * Animated "Glass Drift" background: tinted screen fill + 4 independently-drifting color blobs
  * + dense columnar matrix rain, all keyed off one accent color. See UI-STYLE.md section 3.
  *
- * Hardware-friendly: soft blobs are radial-gradient shader draws (no BlurMaskFilter, no software
- * layer), and one Choreographer callback drives both the blobs and the time-based rain.
+ * Hardware-friendly: soft blobs are pre-rendered alpha masks (tinted at draw time), so there is
+ * no per-frame blur, and one Choreographer callback drives both the blobs and the time-based rain.
+ * Matrix digits are clipped out of every on-screen glass panel so they never show sharply
+ * through the frosted cards.
  */
 final class BgView extends View {
-    private static final float MOCK_W = 268f, MOCK_H = 578f;
     private static final String[] BITS = {"0", "1"};
+    private static final int TAIL = 7;
+    private static final float SOFT_FRAC = 0.10f; // soft edge radius, fraction of screen width
 
     private static final class Blob {
-        float wFrac, hFrac, leftFrac, topFrac;
-        boolean fromRight, fromBottom;
-        int alphaPct;
-        int durationMs;
-        float dx, dy, dScale;
+        final float diameterFrac, cxFrac, cyFrac;
+        final int alphaPct, durationMs;
+        final float dxFrac, dyFrac, dScale;
         float t;
-        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Bitmap mask;
+        PorterDuffColorFilter filter;
+
+        Blob(float diameterFrac, float cxFrac, float cyFrac, int alphaPct, int durationMs,
+             float dxFrac, float dyFrac, float dScale) {
+            this.diameterFrac = diameterFrac; this.cxFrac = cxFrac; this.cyFrac = cyFrac;
+            this.alphaPct = alphaPct; this.durationMs = durationMs;
+            this.dxFrac = dxFrac; this.dyFrac = dyFrac; this.dScale = dScale;
+        }
+    }
+
+    /** Cached rounded/oval rect of a visible glass panel, in this View's coordinates. */
+    private static final class GlassRegion {
+        final RectF rect = new RectF();
+        float radius;
+        boolean oval;
     }
 
     private final List<Blob> blobs = new ArrayList<>();
@@ -51,6 +78,25 @@ final class BgView extends View {
     private final Paint bgPaint = new Paint();
     private boolean running = false;
     private boolean framePosted = false;
+
+    private final Paint blobPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int maskW;
+
+    private final ArrayList<View> glassViews = new ArrayList<>();
+    private final ArrayList<GlassRegion> glassRegions = new ArrayList<>();
+    private int glassCount = 0;
+    private final Path glassClip = new Path();
+    private boolean structureDirty = true;
+    private boolean positionDirty = true;
+    private boolean forceCollect = true;
+    private int frameNo;
+    private int lastCollectFrame = -100;
+    private final Rect visRect = new Rect();
+    private final int[] bgLoc = new int[2];
+    private final int[] viewLoc = new int[2];
+    private ViewTreeObserver.OnScrollChangedListener scrollListener;
+    private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
 
     private long startNanos = 0, lastNanos = 0;
 
@@ -73,37 +119,29 @@ final class BgView extends View {
         matrixPaint.setTextAlign(Paint.Align.CENTER);
         matrixPaint.setTypeface(android.graphics.Typeface.MONOSPACE);
 
-        addBlob(190, 190, -32, 66, false, false, 46, 16000, 30, 24, 1.15f);
-        addBlob(170, 170, -37, 136, true, true, 38, 20000, -24, -30, 1.1f);
-        addBlob(130, 130, 85, -22, false, false, 34, 19000, -22, 38, 1.2f);
-        addBlob(150, 150, 18, 286, true, false, 30, 23000, 26, -34, 0.9f);
-    }
-
-    private void addBlob(float w, float h, float leftOrRight, float topOrBottom, boolean fromRight, boolean fromBottom,
-                          int alphaPct, int durationMs, float dx, float dy, float dScale) {
-        Blob b = new Blob();
-        b.wFrac = w / MOCK_W; b.hFrac = h / MOCK_H;
-        b.leftFrac = leftOrRight / MOCK_W; b.topFrac = topOrBottom / MOCK_H;
-        b.fromRight = fromRight; b.fromBottom = fromBottom;
-        b.alphaPct = alphaPct; b.durationMs = durationMs;
-        b.dx = dx; b.dy = dy; b.dScale = dScale;
-        blobs.add(b);
+        // Diameters are fractions of the screen WIDTH, so they stay huge on real phones.
+        // Centres are placed over the upper/middle area where the glass cards live.
+        blobs.add(new Blob(0.71f, 0.30f, 0.22f, 46, 16000, 0.11f, 0.05f, 1.15f));
+        blobs.add(new Blob(0.63f, 0.79f, 0.47f, 38, 20000, -0.09f, 0.11f, 1.10f));
+        blobs.add(new Blob(0.49f, 0.56f, 0.11f, 34, 19000, -0.08f, 0.07f, 1.20f));
+        blobs.add(new Blob(0.56f, 0.43f, 0.62f, 30, 23000, 0.10f, -0.09f, 1.12f));
     }
 
     void setPalette(Palette p) {
         this.palette = p;
         matrixPaint.setColor(p.acc);
-        for (Blob b : blobs) {
-            int inner = p.accAlpha(b.alphaPct);
-            int mid = p.accAlpha(Math.max(1, Math.round(b.alphaPct * 0.45f)));
-            b.paint.setShader(new RadialGradient(0, 0, 100f, new int[]{inner, mid, 0},
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        int rgb = p.acc & 0x00FFFFFF;
+        for (int i = 0; i < blobs.size(); i++) {
+            Blob b = blobs.get(i);
+            int col = (Math.round(b.alphaPct / 100f * 255f) << 24) | rgb;
+            b.filter = new PorterDuffColorFilter(col, PorterDuff.Mode.SRC_IN);
         }
         invalidate();
     }
 
     void setMatrixOn(boolean on) {
         matrixOn = on;
+        if (on) { structureDirty = true; positionDirty = true; forceCollect = true; }
         invalidate();
     }
 
@@ -147,21 +185,25 @@ final class BgView extends View {
         for (int i = 0; i < cols.length; i++) {
             // reference speed: speeds[i] * 0.12 rows per 60Hz frame => 7.2 rows per second
             cols[i] += speeds[i] * 7.2f * dt;
-            if (cols[i] - 7 > rows && rnd.nextFloat() > 0.98f) cols[i] = (int) -(rnd.nextFloat() * 8);
+            if (cols[i] - TAIL > rows && rnd.nextFloat() > 0.98f) cols[i] = (int) -(rnd.nextFloat() * 8);
         }
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         setupMatrix();
+        if (w > 0) buildBlobMasks(w);
+        structureDirty = true;
+        positionDirty = true;
+        forceCollect = true;
     }
 
     private void setupMatrix() {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-        cellPx = Gfx.dpf(getContext(), 9);
+        cellPx = Gfx.dpf(getContext(), 15);
         int n = Math.max(1, (int) Math.ceil(w / cellPx));
-        int rows = (int) Math.ceil(h / cellPx) + 7;
+        int rows = (int) Math.ceil(h / cellPx) + TAIL;
         cols = new float[n];
         speeds = new float[n];
         glyphs = new int[n][rows];
@@ -172,38 +214,196 @@ final class BgView extends View {
         }
     }
 
+    /** Pre-render each soft blob once per screen width into a white alpha mask. */
+    private void buildBlobMasks(int w) {
+        for (int i = 0; i < blobs.size(); i++) {
+            Blob b = blobs.get(i);
+            if (b.mask != null) { b.mask.recycle(); b.mask = null; }
+            float d = b.diameterFrac * w;
+            float soft = SOFT_FRAC * w;
+            int px = (int) Math.max(64, Math.min(512, Math.round(d * 0.5f)));
+            Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+            Canvas mc = new Canvas(bmp);
+            float r = px / 2f;
+            float solid = Math.max(0.25f, 1f - soft / (d / 2f));
+            maskPaint.setShader(new RadialGradient(r, r, r,
+                    new int[]{0xFFFFFFFF, 0xF0FFFFFF, 0x00FFFFFF},
+                    new float[]{0f, solid, 1f}, Shader.TileMode.CLAMP));
+            mc.drawCircle(r, r, r, maskPaint);
+            maskPaint.setShader(null);
+            b.mask = bmp;
+        }
+        maskW = w;
+    }
+
+    // ---------- glass-panel holes ----------
+
+    private void collectGlassViews() {
+        glassViews.clear();
+        View root = getRootView();
+        if (root != null) collectGlass(root, 1f);
+    }
+
+    private void collectGlass(View v, float parentAlpha) {
+        if (v.getVisibility() != VISIBLE) return;
+        float a = parentAlpha * v.getAlpha();
+        if (a < 0.02f) return;
+        if (v != this && v.getBackground() instanceof Gfx.GlassDrawable) glassViews.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectGlass(g.getChildAt(i), a);
+        }
+    }
+
+    private GlassRegion regionAt(int i) {
+        while (glassRegions.size() <= i) glassRegions.add(new GlassRegion());
+        return glassRegions.get(i);
+    }
+
+    /** Recomputes cached panel rects and the clip path without allocating (after warm-up). */
+    private void refreshGlassRegions() {
+        getLocationOnScreen(bgLoc);
+        glassClip.reset();
+        int out = 0;
+        for (int i = 0; i < glassViews.size(); i++) {
+            View v = glassViews.get(i);
+            Drawable d = v.getBackground();
+            if (!(d instanceof Gfx.GlassDrawable)) continue;
+            if (!v.isShown() || v.getAlpha() < 0.02f) continue;
+            if (!v.getGlobalVisibleRect(visRect)) continue;
+            v.getLocationOnScreen(viewLoc);
+            float left = viewLoc[0] - bgLoc[0];
+            float top = viewLoc[1] - bgLoc[1];
+            float right = left + v.getWidth();
+            float bottom = top + v.getHeight();
+            visRect.set(viewLoc[0], viewLoc[1], viewLoc[0] + v.getWidth(), viewLoc[1] + v.getHeight());
+            if (coveredByOpaqueSibling(v, visRect)) continue;
+            Gfx.GlassDrawable gd = (Gfx.GlassDrawable) d;
+            GlassRegion r = regionAt(out);
+            r.rect.set(left, top, right, bottom);
+            r.radius = gd.cornerRadiusPx();
+            r.oval = gd.isOvalShape();
+            if (r.oval) glassClip.addOval(r.rect, Path.Direction.CW);
+            else glassClip.addRoundRect(r.rect, r.radius, r.radius, Path.Direction.CW);
+            out++;
+        }
+        glassCount = out;
+    }
+
+    /** True when a later-drawn sibling (or its subtree) is an opaque view covering this one. */
+    private boolean coveredByOpaqueSibling(View v, Rect screenRect) {
+        View child = v;
+        ViewParent parent = v.getParent();
+        while (parent instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) parent;
+            int idx = g.indexOfChild(child);
+            for (int i = idx + 1; i < g.getChildCount(); i++) {
+                if (subtreeCovers(g.getChildAt(i), screenRect)) return true;
+            }
+            child = g;
+            parent = g.getParent();
+        }
+        return false;
+    }
+
+    private boolean subtreeCovers(View v, Rect target) {
+        if (v.getVisibility() != VISIBLE || v.getAlpha() < 0.92f) return false;
+        // Cheap bounds test first: off-screen siblings (pager pages, scrolled items) are skipped
+        // without walking their subtrees.
+        v.getLocationOnScreen(viewLoc);
+        int l = viewLoc[0], t = viewLoc[1];
+        if (l >= target.right || t >= target.bottom
+                || l + v.getWidth() <= target.left || t + v.getHeight() <= target.top) return false;
+        Drawable d = v.getBackground();
+        if (d instanceof ColorDrawable) {
+            int col = ((ColorDrawable) d).getColor();
+            if ((col >>> 24) == 0xFF && l <= target.left && t <= target.top
+                    && l + v.getWidth() >= target.right && t + v.getHeight() >= target.bottom) {
+                return true;
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (subtreeCovers(g.getChildAt(i), target)) return true;
+            }
+        }
+        return false;
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ViewTreeObserver vto = getViewTreeObserver();
+        if (scrollListener == null) scrollListener = () -> positionDirty = true;
+        if (layoutListener == null) layoutListener = () -> { structureDirty = true; positionDirty = true; };
+        if (vto.isAlive()) {
+            vto.addOnScrollChangedListener(scrollListener);
+            vto.addOnGlobalLayoutListener(layoutListener);
+        }
+        structureDirty = true;
+        positionDirty = true;
+        forceCollect = true;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        ViewTreeObserver vto = getViewTreeObserver();
+        if (vto.isAlive()) {
+            vto.removeOnScrollChangedListener(scrollListener);
+            vto.removeOnGlobalLayoutListener(layoutListener);
+        }
+        glassViews.clear();
+        glassRegions.clear();
+        glassCount = 0;
+        glassClip.reset();
+        for (int i = 0; i < blobs.size(); i++) {
+            Blob b = blobs.get(i);
+            if (b.mask != null) { b.mask.recycle(); b.mask = null; }
+        }
+        maskW = 0;
+        super.onDetachedFromWindow();
+    }
+
     @Override protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         if (palette == null || w == 0 || h == 0) return;
+        if (maskW != w) buildBlobMasks(w);
 
         bgPaint.setColor(palette.screenBg);
         c.drawRect(0, 0, w, h, bgPaint);
 
-        c.save();
+        int save = c.save();
         c.translate(parallax, 0);
-
-        float mockWPx = Gfx.dpf(getContext(), MOCK_W), mockHPx = Gfx.dpf(getContext(), MOCK_H);
-        float sx = w / mockWPx, sy = h / mockHPx;
-        float sBlob = Math.min(sx, sy);
         for (int bi = 0; bi < blobs.size(); bi++) {
             Blob b = blobs.get(bi);
-            float bw = b.wFrac * MOCK_W * sBlob, bh = b.hFrac * MOCK_H * sBlob;
-            float left = b.fromRight ? w - (b.leftFrac * MOCK_W * sx) - bw : b.leftFrac * MOCK_W * sx;
-            float top = b.fromBottom ? h - (b.topFrac * MOCK_H * sy) - bh : b.topFrac * MOCK_H * sy;
+            if (b.mask == null) continue;
+            float d = b.diameterFrac * w;
+            float cx = b.cxFrac * w + b.dxFrac * w * b.t;
+            float cy = b.cyFrac * h + b.dyFrac * w * b.t;
             float scale = 1f + (b.dScale - 1f) * b.t;
-            float cx = left + bw / 2f + b.dx * sBlob * b.t;
-            float cy = top + bh / 2f + b.dy * sBlob * b.t;
-            float radius = (bw / 2f) * scale;
-            int sc = c.save();
+            blobPaint.setColorFilter(b.filter);
+            float mw = b.mask.getWidth(), mh = b.mask.getHeight();
+            c.save();
             c.translate(cx, cy);
-            float k = radius / 100f;
-            c.scale(k, k);
-            c.drawCircle(0, 0, 100f, b.paint);
-            c.restoreToCount(sc);
+            c.scale(scale * d / mw, scale * d / mh);
+            c.drawBitmap(b.mask, -mw / 2f, -mh / 2f, blobPaint);
+            c.restore();
         }
-        c.restore();
+        c.restoreToCount(save);
 
-        if (matrixOn && glyphs != null) drawMatrix(c, w, h);
+        if (matrixOn && glyphs != null) {
+            frameNo++;
+            if (structureDirty && (forceCollect || frameNo - lastCollectFrame >= 8)) {
+                collectGlassViews();
+                structureDirty = false;
+                forceCollect = false;
+                lastCollectFrame = frameNo;
+                positionDirty = true;
+            }
+            // Safety refresh also catches translation animations (settings slide, overlays)
+            // that do not fire scroll/layout callbacks.
+            if (positionDirty || frameNo % 4 == 0) { refreshGlassRegions(); positionDirty = false; }
+            drawMatrix(c, w, h);
+        }
     }
 
     private void drawMatrix(Canvas c, int w, int h) {
@@ -214,21 +414,24 @@ final class BgView extends View {
         float span = cols.length * cellPx;
         float off = parallax % span;
         if (off > 0) off -= span;
+        int layer = glassCount > 0 ? c.save() : -1;
+        if (layer >= 0) c.clipOutPath(glassClip);
         for (int i = 0; i < cols.length; i++) {
             float x = i * cellPx + off;
             x = ((x % span) + span) % span;
             if (x < -cellPx || x > w) continue;
             int head = (int) cols[i];
-            for (int k = 0; k < 7; k++) {
+            for (int k = 0; k < TAIL; k++) {
                 int row = head - k;
                 if (row < 0 || row >= rows) continue;
                 float y = row * cellPx;
                 if (y < -cellPx || y > h + cellPx) continue;
-                float a = baseA * (1 - k / 7f) * (k == 0 ? 1f : 0.75f);
+                float a = baseA * (1 - k / (float) TAIL) * (k == 0 ? 1f : 0.75f);
                 matrixPaint.setAlpha(Math.round(a * 255));
                 if (rnd.nextFloat() > 0.985f) glyphs[i][row] ^= 1;
                 c.drawText(BITS[glyphs[i][row]], x + cellPx / 2f, y + cellPx, matrixPaint);
             }
         }
+        if (layer >= 0) c.restoreToCount(layer);
     }
 }
