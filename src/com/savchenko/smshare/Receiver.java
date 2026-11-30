@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -18,18 +19,35 @@ import android.os.Environment;
 import android.os.Parcelable;
 import android.provider.MediaStore;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /** Прийом файлів: Wi-Fi Direct (через NFC) і спільне збереження з перевіркою для всіх способів. */
 final class Receiver {
 
     static volatile boolean busy;
     private static ConnectivityManager.NetworkCallback cb;
+
+    /** Один файл зі списку, який віддав інший телефон. */
+    private static final class Entry {
+        final String name;
+        final String mime;
+        final long size;
+
+        Entry(String name, String mime, long size) {
+            this.name = name; this.mime = mime; this.size = size;
+        }
+    }
 
     private Receiver() {}
 
@@ -90,14 +108,11 @@ final class Receiver {
 
     private static void download(Context app, Network net, String url) {
         try {
-            Share.status("Качаю...");
-            HttpURLConnection h = (HttpURLConnection) net.openConnection(new URL(url));
-            h.setConnectTimeout(15000);
-            h.setReadTimeout(30000);
-            String name = URLDecoder.decode(url.substring(url.lastIndexOf('/') + 1), "UTF-8");
-            String mime = h.getContentType() != null ? h.getContentType() : "application/octet-stream";
-            try (InputStream in = h.getInputStream()) {
-                saveStream(app, name, mime, in, h.getContentLengthLong());
+            if (isDirectFile(url)) {
+                Share.status("Качаю...");
+                downloadOne(app, net, url, 0, 1);
+            } else {
+                downloadBatch(app, net, url);
             }
         } catch (Exception e) {
             Share.status("Помилка прийому: " + e.getMessage());
@@ -111,13 +126,121 @@ final class Receiver {
         }
     }
 
+    /** Стара версія (і одиночний файл) дає пряме посилання /d/...; список — корінь. */
+    private static boolean isDirectFile(String url) {
+        try {
+            String p = new URL(url).getPath();
+            return p != null && p.startsWith("/d/");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Приймає всі файли зі списку по одному, звітує "3/12". */
+    private static void downloadBatch(Context app, Network net, String url) throws Exception {
+        String base = baseOf(url);
+        List<Entry> entries = fetchManifest(net, base + "/list");
+        if (entries.isEmpty()) {
+            Share.status("На тому телефоні не вибрано файлів");
+            return;
+        }
+        int n = entries.size();
+        int ok = 0, bad = 0, fail = 0;
+        String firstErr = null;
+        for (int i = 0; i < n; i++) {
+            Entry e = entries.get(i);
+            String fileUrl = base + "/d/" + i + "/" + Share.enc(e.name);
+            try {
+                Share.status("Качаю " + (i + 1) + "/" + n + "...");
+                int lvl = downloadOne(app, net, fileUrl, i, n);
+                if (lvl >= Scan.BAD) bad++; else ok++;
+            } catch (Exception ex) {
+                fail++;
+                if (firstErr == null) firstErr = e.name + ": " + ex.getMessage();
+                Share.status("Файл " + (i + 1) + "/" + n + " (" + e.name + ") не прийнято: " + ex.getMessage());
+            }
+        }
+        if (fail > 0) {
+            Share.status("Готово " + (ok + bad) + " з " + n + ". Помилка: " + firstErr);
+        } else if (bad > 0) {
+            Share.status("Прийнято " + ok + " з " + n + ", видалено небезпечних: " + bad);
+        } else {
+            Share.status("Готово! Прийнято файлів: " + n);
+        }
+    }
+
+    private static int downloadOne(Context app, Network net, String url, int index, int count) throws Exception {
+        HttpURLConnection h = (HttpURLConnection) net.openConnection(new URL(url));
+        h.setConnectTimeout(15000);
+        h.setReadTimeout(30000);
+        int code = h.getResponseCode();
+        if (code != 200) throw new Exception("сервер відповів " + code);
+        String name = nameFromUrl(url);
+        String mime = Share.safeMime(h.getContentType());
+        long total = h.getContentLengthLong();
+        if (total > Share.MAX_FILE_SIZE) throw new Exception("файл завеликий");
+        try (InputStream in = h.getInputStream()) {
+            return saveStream(app, name, mime, in, total, index, count);
+        }
+    }
+
+    private static String nameFromUrl(String url) {
+        String s = url;
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        int slash = s.lastIndexOf('/');
+        String raw = slash >= 0 ? s.substring(slash + 1) : "file";
+        try { return URLDecoder.decode(raw, "UTF-8"); } catch (Exception e) { return raw; }
+    }
+
+    private static String baseOf(String url) throws Exception {
+        URL u = new URL(url);
+        String auth = u.getAuthority();
+        if (auth == null || auth.isEmpty()) throw new Exception("погана адреса");
+        return u.getProtocol() + "://" + auth;
+    }
+
+    private static List<Entry> fetchManifest(Network net, String url) throws Exception {
+        HttpURLConnection h = (HttpURLConnection) net.openConnection(new URL(url));
+        h.setConnectTimeout(15000);
+        h.setReadTimeout(20000);
+        int code = h.getResponseCode();
+        if (code != 200) throw new Exception("сервер відповів " + code);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (InputStream in = h.getInputStream()) {
+            byte[] buf = new byte[4096];
+            int r;
+            while ((r = in.read(buf)) != -1) {
+                if (bos.size() + r > 64 * 1024) throw new Exception("список завеликий");
+                bos.write(buf, 0, r);
+            }
+        }
+        String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        String[] lines = text.split("\n");
+        if (lines.length == 0 || !"SMSHARE1".equals(lines[0].trim()))
+            throw new Exception("невідомий формат списку");
+        List<Entry> out = new ArrayList<>();
+        for (int i = 1; i < lines.length && out.size() < Share.MAX_FILES; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty()) continue;
+            String[] p = line.split("\t", -1);
+            if (p.length < 3) continue;
+            long sz;
+            try { sz = Long.parseLong(p[0]); } catch (Exception e) { continue; }
+            if (sz < 0) sz = -1;
+            if (sz > Share.MAX_FILE_SIZE) continue;
+            String nm, mm;
+            try {
+                nm = URLDecoder.decode(p[1], "UTF-8");
+                mm = URLDecoder.decode(p[2], "UTF-8");
+            } catch (Exception e) { continue; }
+            out.add(new Entry(Share.safeName(nm), Share.safeMime(mm), sz));
+        }
+        return out;
+    }
+
     static String safeName(String n) {
-        if (n == null) return "file";
-        n = n.replace('\\', '/');
-        n = n.substring(n.lastIndexOf('/') + 1);
-        n = n.replaceAll("[\\p{Cntrl}:*?\"<>|]", "_").trim();
-        if (n.isEmpty() || n.equals(".") || n.equals("..")) n = "file";
-        return n;
+        return Share.safeName(n);
     }
 
     /**
@@ -125,9 +248,17 @@ final class Receiver {
      * Повертає рівень перевірки (Scan.OK / WARN / BAD). Кидає виняток, якщо прийом обірвався.
      */
     static int saveStream(Context app, String rawName, String mime, InputStream in, long total) throws Exception {
+        return saveStream(app, rawName, mime, in, total, 0, 1);
+    }
+
+    static int saveStream(Context app, String rawName, String mime, InputStream in, long total,
+                          int index, int count) throws Exception {
         ContentResolver cr = app.getContentResolver();
-        String name = safeName(rawName);
+        if (total > Share.MAX_FILE_SIZE) throw new Exception("файл завеликий");
+        String name = Share.safeName(rawName);
         if (mime == null) mime = "application/octet-stream";
+        mime = Share.safeMime(mime);
+        name = uniqueName(cr, name);
         ContentValues cv = new ContentValues();
         cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
         cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
@@ -135,6 +266,7 @@ final class Receiver {
         cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri out = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
         if (out == null) throw new Exception("не вдалося створити файл");
+        String tag = count > 1 ? " (" + (index + 1) + "/" + count + ")" : "";
         try {
             long done = 0, last = 0, t0 = System.currentTimeMillis();
             try (OutputStream os = cr.openOutputStream(out)) {
@@ -143,21 +275,22 @@ final class Receiver {
                 while ((r = in.read(buf)) != -1) {
                     os.write(buf, 0, r);
                     done += r;
+                    if (done > Share.MAX_FILE_SIZE) throw new Exception("файл завеликий");
                     if (done - last > 512 * 1024) {
                         last = done;
-                        Share.status(total > 0 ? "Приймаю: " + (done * 100 / total) + "%"
-                                : "Приймаю: " + MainActivity.human(done));
+                        Share.status(total > 0 ? "Приймаю" + tag + ": " + (done * 100 / total) + "%"
+                                : "Приймаю" + tag + ": " + MainActivity.human(done));
                     }
                 }
             }
             if (total >= 0 && done != total) throw new Exception("передача обірвалась");
             double sec = Math.max(0.001, (System.currentTimeMillis() - t0) / 1000.0);
 
-            Share.status("Перевіряю файл...");
+            Share.status("Перевіряю файл" + tag + "...");
             Scan.Result sr = Scan.scan(app, out, name);
             if (sr.level >= Scan.BAD) {
                 cr.delete(out, null, null);
-                Share.status("Файл " + name + " видалено, він виглядає небезпечним:\n" + sr.text());
+                Share.status("Файл " + name + tag + " видалено, він виглядає небезпечним:\n" + sr.text());
                 return Scan.BAD;
             }
             cv.clear();
@@ -166,10 +299,10 @@ final class Receiver {
 
             String speed = String.format("%s, %.2f МБ/с", MainActivity.human(done), done / 1048576.0 / sec);
             if (sr.level == Scan.WARN) {
-                Share.status("Готово, але обережно. " + name + " (" + speed + ") у Завантаженнях.\n" + sr.text());
+                Share.status("Готово, але обережно. " + name + tag + " (" + speed + ") у Завантаженнях.\n" + sr.text());
             } else {
-                Share.status("Готово! " + name + " у Завантаженнях (" + speed + "). Перевірка: чисто");
-                if (name.toLowerCase().endsWith(".apk")) {
+                Share.status("Готово! " + name + tag + " у Завантаженнях (" + speed + "). Перевірка: чисто");
+                if (count == 1 && name.toLowerCase().endsWith(".apk")) {
                     try {
                         Intent v = new Intent(Intent.ACTION_VIEW)
                                 .setDataAndType(out, "application/vnd.android.package-archive")
@@ -182,6 +315,46 @@ final class Receiver {
         } catch (Exception e) {
             try { cr.delete(out, null, null); } catch (Exception ignored) {}
             throw e;
+        }
+    }
+
+    /** Імена, уже зайняті в цьому запуску (захист від паралельних однакових назв). */
+    private static final Set<String> usedNames = Collections.synchronizedSet(new HashSet<>());
+
+    /** Не перезаписує наявні файли: додає " (1)", " (2)" тощо. */
+    private static String uniqueName(ContentResolver cr, String name) {
+        synchronized (usedNames) {
+            if (usedNames.size() > 2000) usedNames.clear();
+            if (!usedNames.contains(name) && !exists(cr, name)) {
+                usedNames.add(name);
+                return name;
+            }
+            String base = name, ext = "";
+            int dot = name.lastIndexOf('.');
+            if (dot > 0 && name.length() - dot <= 20) {
+                base = name.substring(0, dot);
+                ext = name.substring(dot);
+            }
+            for (int i = 1; i < 10000; i++) {
+                String candidate = base + " (" + i + ")" + ext;
+                if (!usedNames.contains(candidate) && !exists(cr, candidate)) {
+                    usedNames.add(candidate);
+                    return candidate;
+                }
+            }
+            String candidate = base + " (" + System.currentTimeMillis() + ")" + ext;
+            usedNames.add(candidate);
+            return candidate;
+        }
+    }
+
+    private static boolean exists(ContentResolver cr, String name) {
+        try (Cursor c = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{name}, null)) {
+            return c != null && c.moveToFirst();
+        } catch (Exception e) {
+            return false;
         }
     }
 }
