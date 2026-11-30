@@ -11,3 +11,4 @@ keystore.properties
 .env
 .env.*
 local.properties
+*.idsig
