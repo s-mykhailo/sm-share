@@ -79,3 +79,9 @@ concept artifact https://claude.ai/code/artifact/b3f40541-8252-432c-8bce-e5fdbe2
 ### If resuming this later
 Read `MainActivity.java`, `SettingsView.java`, `BgView.java` first — that's the whole UI.
 Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) were not touched.
+
+## UI fix (2026-11-30), merged, released as pre-release 2.0.2-beta
+- Done by DeepSeek worker: light-theme text, panes/swipe/scroll, FAB, active-transfer overlay, settings header, theme switch without recreate, BgView perf, animations. New file Ui.java.
+- Checked on emulator pixel8test (debug key): builds, no crashes, main screens OK.
+- Not checked: animations by eye, file pick/thumbnails, real transfer, scroll on a short screen, smoothness on a real phone. Code not reviewed line by line.
+- Next: owner tests 2.0.2-beta on a real phone, then final 2.0.2.

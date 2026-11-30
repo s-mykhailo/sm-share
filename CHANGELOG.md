@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.2-beta — 2026-11-30
+
+Test build.
+
+- Fix: unreadable text in the light theme.
+- Fix: Receive pane cut off, swipe on empty space, panes could not scroll.
+- Fix: "+" button clipped; transfer screen drawn over the home screen; blank
+  stop button; settings content overlapping the header.
+- Fix: theme change no longer restarts the screen.
+- Lighter background rendering; added missing animations.
+
 ## 2.0.1 — 2026-11-29
 
 - Fix: release build was signed with an auto-generated keystore instead of
