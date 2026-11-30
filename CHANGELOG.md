@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0-beta — 2026-11-30
+
+Test build.
+
+- Send up to 30 files at once (Wi-Fi Direct, local network, Bluetooth, Share
+  menu). Receiving several files needs this version on both phones.
+- Last tile in the file list detaches all files, with a confirmation.
+- Glass look for panels and buttons.
+- Lower bottom bar.
+- Fix: distorted "+" button after adding a file.
+- Fix: slow return from settings.
+- Removed the "pick a file" button that appeared after removing all files.
+
 ## 2.0.2-beta — 2026-11-30
 
 Test build.

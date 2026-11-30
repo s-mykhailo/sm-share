@@ -85,3 +85,10 @@ Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) w
 - Checked on emulator pixel8test (debug key): builds, no crashes, main screens OK.
 - Not checked: animations by eye, file pick/thumbnails, real transfer, scroll on a short screen, smoothness on a real phone. Code not reviewed line by line.
 - Next: owner tests 2.0.2-beta on a real phone, then final 2.0.2.
+
+## 2.1.0-beta (2026-11-30), pre-release
+- DeepSeek branches bugs-glass, bugs-multi, bugs-ui: up to 30 files, detach-all tile, glass look, lower bottom bar, "+" and settings-exit fixes.
+- Diff reviewed by Claude; builds and signs. Not run on emulator or device.
+- To check: settings exit speed, "+" shape, multi-file transfer in all three modes, old version <-> new version, light theme badges and switch.
+- Known: with many files the grid has no height limit, the whole pane scrolls; old versions cannot receive several files; no real backdrop blur.
+- Next: owner tests on a real phone.
