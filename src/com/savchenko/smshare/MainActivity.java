@@ -815,7 +815,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
                 thumb.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(250)
                         .setInterpolator(new OvershootInterpolator(2.2f)).start();
             } else {
-                TextView pick = new ThemedTextView(this, ThemedTextView.ACC, 15f);
+                ThemedTextView pick = new ThemedTextView(this, ThemedTextView.ACC, 15f);
                 pick.setText("Вибрати файл");
                 pick.setTextSize(12.5f);
                 pick.setTypeface(Typeface.DEFAULT_BOLD);
