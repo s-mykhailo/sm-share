@@ -11,7 +11,9 @@ import android.view.animation.LinearInterpolator;
 /** The active-mode "pulse-ic": a glass circle with icon, plus two expanding/fading ping rings. */
 final class PulseIconView extends View {
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint circleBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Drawable icon;
+    private String iconName;
     private Palette palette;
     private ValueAnimator anim;
     private float phase; // 0..1 over 2.2s, second ring offset by 0.5 (1.1s of 2.2s)
@@ -22,14 +24,21 @@ final class PulseIconView extends View {
         ringPaint.setStrokeWidth(Gfx.dpf(ctx, 1.5f));
     }
 
-    void setPalette(Palette p) { this.palette = p; invalidate(); }
+    void setPalette(Palette p) {
+        this.palette = p;
+        if (icon != null) Icons.setTint(icon, p.acc);
+        invalidate();
+    }
+
     void setIcon(String name) {
+        iconName = name;
         icon = Icons.drawable(name, palette != null ? palette.acc : Prefs.DEFAULT_ACCENT);
         invalidate();
     }
 
     void startPulsing() {
         if (anim != null) return;
+        if (iconName != null && icon == null) setIcon(iconName);
         anim = ValueAnimator.ofFloat(0f, 1f);
         anim.setDuration(2200);
         anim.setRepeatCount(ValueAnimator.INFINITE);
@@ -47,7 +56,6 @@ final class PulseIconView extends View {
         if (palette == null || w == 0 || h == 0) return;
         float cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f;
 
-        Paint circleBg = new Paint(Paint.ANTI_ALIAS_FLAG);
         circleBg.setColor(palette.accAlpha(16));
         c.drawCircle(cx, cy, r, circleBg);
 

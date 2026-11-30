@@ -1,5 +1,8 @@
 package com.savchenko.smshare;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
@@ -12,9 +15,11 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
@@ -28,12 +33,15 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -63,32 +71,40 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     // views
     private BgView bg;
+    private FadeView fade;
     private FrameLayout root, activeOverlayHost;
-    private LinearLayout track, thumbsGrid, modesList, recvList, homePane, recvPane;
-    private FrameLayout thumbsWrap;
+    private LinearLayout modesList, homePane, recvPane, topBar, tabBar;
+    private LinearLayout filesHost;
+    private GridLayout filesGrid;
+    private View thumbView;
+    private String thumbKey;
     private boolean settingsOpen;
-    private TextView thumbSingle, modeDesc[] = new TextView[3];
+    private TextView modeDesc[] = new TextView[3];
     private View dotLocal, dotDirect, dotBt;
-    private View tabHome, tabReceive, fab;
-    private LinearLayout topBar, tabBar;
+    private View tabHome, tabReceive;
+    private final TextView[] tabLabels = new TextView[2];
+    private final ImageView[] tabIcons = new ImageView[2];
+    private FabView fab;
+    private FrameLayout.LayoutParams fabLp;
+    private PanePager pager;
     private FrameLayout paneStack;
     private SettingsView settings;
     private ActiveMode activeLocal, activeDirect, activeBt;
+    private ValueAnimator paneAnim, paletteAnim;
     private int screenW, screenH;
     private int paneIdx = 0;
-    private float dragStartX, dragCurX;
-    private boolean dragging;
     private String activeMode; // "local" | "direct" | "bt" | null
+    private TextView topBarBrand;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        getWindow().setStatusBarColor(Color.BLACK);
-        getWindow().setNavigationBarColor(Color.BLACK);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         nfc = NfcAdapter.getDefaultAdapter(this);
         palette = Palette.of(Prefs.accent(this), resolveLight());
         buildUi();
+        applySystemBars();
         Share.listener = text -> ui.post(() -> setActiveMeta(text));
         handleIntent(getIntent());
     }
@@ -120,12 +136,24 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bg.stop();
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        if (pager != null) pager.requestLayout();
+        root.requestApplyInsets();
+        if (Prefs.themeMode(this) == Prefs.MODE_AUTO) {
+            animatePaletteTo(Palette.of(palette.acc, resolveLight()));
+        } else {
+            applyPaletteToAll();
+        }
+    }
+
     private boolean resolveLight() {
         int mode = Prefs.themeMode(this);
         if (mode == Prefs.MODE_LIGHT) return true;
         if (mode == Prefs.MODE_DARK) return false;
-        int flags = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-        return flags != android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        int flags = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return flags != Configuration.UI_MODE_NIGHT_YES;
     }
 
     private int dp(int v) { return Gfx.dp(this, v); }
@@ -146,13 +174,23 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         paneStack = buildPaneStack();
         content.addView(paneStack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        FadeView fade = new FadeView(this);
+        fade = new FadeView(this);
         fade.setPalette(palette);
-        FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(110));
-        content.addView(fade, fadeLp);
+        content.addView(fade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(110)));
 
         topBar = buildTopBar();
         content.addView(topBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tabBar = buildTabBar();
+        content.addView(tabBar, bottomTabBarLp());
+
+        fab = new FabView(this, 19);
+        fab.setOnClickListener(x -> addFile());
+        Gfx.pressScale(fab, 0.93f);
+        fabLp = new FrameLayout.LayoutParams(dp(62), dp(62));
+        fabLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        fabLp.bottomMargin = dp(44);
+        content.addView(fab, fabLp);
 
         activeOverlayHost = new FrameLayout(this);
         content.addView(activeOverlayHost, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -163,18 +201,20 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         activeBt = buildActiveMode(Icons.BT, "Шукаю пристрій",
                 "Обери пристрій зі списку спарених або поруч — передача почнеться одразу після підтвердження на ньому.");
 
-        tabBar = buildTabBar();
-        content.addView(tabBar, bottomTabBarLp());
-
         settings = new SettingsView(this, this);
         content.addView(settings, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
         final int topBarPadL = topBar.getPaddingLeft(), topBarPadT = topBar.getPaddingTop(),
                 topBarPadR = topBar.getPaddingRight(), topBarPadB = topBar.getPaddingBottom();
-        final int tabBarMarginB = bottomTabBarLp().bottomMargin;
+        final int tabBarMarginB = dp(26);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
             int bottom = insets.getSystemWindowInsetBottom();
@@ -182,6 +222,14 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             FrameLayout.LayoutParams tlp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
             tlp.bottomMargin = tabBarMarginB + bottom;
             tabBar.setLayoutParams(tlp);
+            fabLp.bottomMargin = dp(44) + bottom;
+            fab.setLayoutParams(fabLp);
+            updatePanePadding(bottom);
+            ActiveMode[] modes = {activeLocal, activeDirect, activeBt};
+            for (ActiveMode a : modes) {
+                if (a == null) continue;
+                a.col.setPadding(dp(32), dp(26) + top, dp(32), dp(26) + bottom);
+            }
             settings.applyInsets(top, bottom);
             return insets;
         });
@@ -190,13 +238,6 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             screenW = root.getWidth();
             screenH = root.getHeight();
-            if (screenW > 0 && homePane.getLayoutParams().width != screenW) {
-                homePane.getLayoutParams().width = screenW;
-                recvPane.getLayoutParams().width = screenW;
-                homePane.requestLayout();
-                recvPane.requestLayout();
-                track.setTranslationX(-paneIdx * screenW);
-            }
             int barH = topBar.getHeight();
             FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) paneStack.getLayoutParams();
             if (barH > 0 && plp.topMargin != barH) {
@@ -220,77 +261,93 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(16), dp(16), dp(16), dp(2));
 
-        TextView brand = new TextView(this);
+        TextView brand = new ThemedTextView(this, ThemedTextView.FG);
         brand.setText("SM Share");
         brand.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
         brand.setTextSize(19f);
         bar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        View settingsBtn = iconBtn(Icons.SETTINGS);
+        View settingsBtn = new GlassIconView(this, Icons.SETTINGS, 8, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
         settingsBtn.setOnClickListener(v -> openSettings());
+        Gfx.pressScale(settingsBtn, 0.93f);
         bar.addView(settingsBtn, dp(32), dp(32));
         this.topBarBrand = brand;
         return bar;
     }
 
-    private TextView topBarBrand;
-
-    private View iconBtn(String icon) {
-        View v = new View(this) {
-            private Palette lastPalette;
-            @Override protected void onDraw(android.graphics.Canvas c) {
-                if (lastPalette != palette) { setBackground(Gfx.glassCircle(getContext(), palette)); lastPalette = palette; }
-                int w = getWidth(), h = getHeight(), pad = dp(8);
-                android.graphics.drawable.Drawable d = Icons.drawable(icon, palette.fgDim);
-                d.setBounds(pad, pad, w - pad, h - pad);
-                d.draw(c);
-            }
-        };
-        Gfx.pressScale(v, 0.93f);
-        return v;
-    }
-
     private FrameLayout buildPaneStack() {
-        SwipeStack stack = new SwipeStack(this);
-        track = new LinearLayout(this);
-        track.setOrientation(LinearLayout.HORIZONTAL);
-
+        pager = new PanePager(this);
         homePane = buildHomePane();
         recvPane = buildReceivePane();
-        track.addView(homePane, new LinearLayout.LayoutParams(-2, -1));
-        track.addView(recvPane, new LinearLayout.LayoutParams(-2, -1));
+        pager.addView(wrapScroll(homePane), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pager.addView(wrapScroll(recvPane), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        updatePanePadding(0);
+        return pager;
+    }
 
-        // track is intentionally wider than its parent (2 full-width panes side by side);
-        // paneStack clips to its own bounds by default, giving the sliding viewport effect.
-        stack.addView(track, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        return stack;
+    private ScrollView wrapScroll(LinearLayout pane) {
+        ScrollView sv = new ScrollView(this);
+        sv.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        sv.setClipToPadding(false);
+        sv.addView(pane, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    private void updatePanePadding(int bottomInset) {
+        int padBottom = dp(58 + 26 + 14) + bottomInset;
+        if (homePane != null) homePane.setPadding(dp(16), dp(8), dp(16), padBottom);
+        if (recvPane != null) recvPane.setPadding(dp(16), dp(8), dp(16), padBottom);
     }
 
     /**
-     * Mode cards and receive rows are clickable, so a plain OnTouchListener on the parent never
-     * sees a drag that starts over them - the child consumes ACTION_DOWN for its own click
-     * handling and the parent's listener is never invoked for the rest of that gesture. Only
-     * intercepting from onInterceptTouchEvent (like ViewPager does) lets a real horizontal drag
-     * take over mid-gesture while taps on cards still reach their own click listeners.
+     * Two full-viewport panes side by side. Children are measured at the viewport width and the
+     * pager scrolls by exactly one viewport per pane.
      */
-    private final class SwipeStack extends FrameLayout {
+    private final class PanePager extends FrameLayout {
+        private final int slop;
         private float downX, downY;
         private boolean intercepting;
-        SwipeStack(Context c) { super(c); }
+        private int startScroll, lastW;
+
+        PanePager(Context c) {
+            super(c);
+            slop = ViewConfiguration.get(c).getScaledTouchSlop();
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
+            int ew = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY);
+            int eh = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY);
+            for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(ew, eh);
+            setMeasuredDimension(resolveSize(w, ws), resolveSize(h, hs));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int w = r - l, h = b - t;
+            if (w != lastW) {
+                lastW = w;
+                scrollTo(paneIdx * w, 0);
+                if (bg != null) bg.setParallax(-getScrollX() * 0.22f);
+            }
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                child.layout(i * w, 0, (i + 1) * w, h);
+            }
+        }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    downX = e.getRawX(); downY = e.getRawY(); intercepting = false;
+                    downX = e.getRawX(); downY = e.getRawY();
+                    startScroll = getScrollX();
+                    intercepting = false;
                     return false;
                 case MotionEvent.ACTION_MOVE:
                     if (!intercepting) {
                         float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
-                        if (Math.abs(dx) > dp(8) && Math.abs(dx) > Math.abs(dy)) {
-                            intercepting = true;
-                            dragging = true; dragStartX = dragCurX = e.getRawX();
-                        }
+                        if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) intercepting = true;
                     }
+                    if (intercepting) dragTo(e);
                     return intercepting;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -302,50 +359,110 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
-            return onPaneTouch(this, e);
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX(); downY = e.getRawY();
+                    startScroll = getScrollX();
+                    intercepting = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float mx = e.getRawX() - downX, my = e.getRawY() - downY;
+                    if (Math.abs(mx) > slop && Math.abs(mx) > Math.abs(my)) dragTo(e);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    float moved = e.getRawX() - downX;
+                    int w = getWidth();
+                    int target = paneIdx;
+                    if (w > 0) {
+                        if (moved < -w * 0.16f) target = paneIdx + 1;
+                        else if (moved > w * 0.16f) target = paneIdx - 1;
+                    }
+                    setPane(target, true);
+                    intercepting = false;
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        private void dragTo(MotionEvent e) {
+            int w = getWidth();
+            if (w <= 0) return;
+            float dx = e.getRawX() - downX;
+            int x = Math.round(startScroll - dx);
+            if (x < 0) x = 0;
+            if (x > w) x = w;
+            scrollTo(x, 0);
+            bg.setParallax(-x * 0.22f);
         }
     }
 
-    private boolean onPaneTouch(View v, MotionEvent e) {
-        int w = v.getWidth();
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                dragging = true; dragStartX = dragCurX = e.getRawX();
-                return false;
-            case MotionEvent.ACTION_MOVE:
-                if (!dragging) return false;
-                dragCurX = e.getRawX();
-                float dx = dragCurX - dragStartX;
-                track.setTranslationX(-paneIdx * w + dx);
-                bg.setTranslationX((-paneIdx * w + dx) * 0.22f);
-                return true;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (!dragging) return false;
-                dragging = false;
-                float moved = dragCurX - dragStartX;
-                if (Math.abs(moved) > w * 0.16f) setPane(moved < 0 ? 1 : 0);
-                else setPane(paneIdx);
-                return true;
-            default: return false;
-        }
-    }
+    private void setPane(int idx) { setPane(idx, true); }
 
-    private void setPane(int idx) {
+    private void setPane(int idx, boolean animate) {
         paneIdx = Math.max(0, Math.min(1, idx));
-        int w = track.getWidth() > 0 ? track.getWidth() / 2 : screenW;
-        track.animate().translationX(-paneIdx * w).setDuration(320).setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f)).start();
-        bg.animate().translationX(-paneIdx * w * 0.22f).setDuration(320).setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f)).start();
-        setTabActive(tabHome, paneIdx == 0);
-        setTabActive(tabReceive, paneIdx == 1);
+        if (pager == null) return;
+        int w = pager.getWidth();
+        final int target = paneIdx * w;
+        if (paneAnim != null) { paneAnim.cancel(); paneAnim = null; }
+        if (!animate || w == 0) {
+            pager.scrollTo(target, 0);
+            bg.setParallax(-target * 0.22f);
+        } else {
+            final int from = pager.getScrollX();
+            if (from == target) {
+                bg.setParallax(-target * 0.22f);
+            } else {
+                paneAnim = ValueAnimator.ofInt(from, target);
+                paneAnim.setDuration(320);
+                paneAnim.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+                paneAnim.addUpdateListener(a -> {
+                    int x = (int) a.getAnimatedValue();
+                    pager.scrollTo(x, 0);
+                    bg.setParallax(-x * 0.22f);
+                });
+                paneAnim.start();
+            }
+        }
+        setTabActive(tabHome, paneIdx == 0, animate);
+        setTabActive(tabReceive, paneIdx == 1, animate);
     }
 
-    private void setTabActive(View tab, boolean active) {
-        TextView label = (TextView) ((LinearLayout) tab).getChildAt(1);
-        label.setTextColor(active ? palette.acc : palette.fgMute);
-        android.graphics.drawable.Drawable icon = ((android.widget.ImageView) ((LinearLayout) tab).getChildAt(0)).getDrawable();
-        Icons.setTint(icon, active ? palette.acc : palette.fgMute);
-        ((android.widget.ImageView) ((LinearLayout) tab).getChildAt(0)).invalidate();
+    private void setTabActive(View tab, boolean active, boolean animate) {
+        int idx = tab == tabHome ? 0 : 1;
+        int to = active ? palette.acc : palette.fgMute;
+        animateColor(tabLabels[idx], to, animate);
+        animateIcon(tabIcons[idx], to, animate);
+    }
+
+    private void animateColor(TextView t, int to, boolean animate) {
+        if (t == null) return;
+        if (!animate || t.getCurrentTextColor() == to) { t.setTextColor(to); return; }
+        int from = t.getCurrentTextColor();
+        ValueAnimator va = ValueAnimator.ofArgb(from, to);
+        va.setDuration(250);
+        va.addUpdateListener(a -> t.setTextColor((int) a.getAnimatedValue()));
+        va.start();
+    }
+
+    private void animateIcon(ImageView iv, int to, boolean animate) {
+        if (iv == null) return;
+        Drawable d = iv.getDrawable();
+        int from = Icons.tint(d);
+        if (!animate || from == 0 || from == to) {
+            Icons.setTint(d, to);
+            iv.invalidate();
+            return;
+        }
+        ValueAnimator va = ValueAnimator.ofArgb(from, to);
+        va.setDuration(250);
+        va.addUpdateListener(a -> {
+            Icons.setTint(d, (int) a.getAnimatedValue());
+            iv.invalidate();
+        });
+        va.start();
     }
 
     // ---------- home pane ----------
@@ -353,29 +470,18 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private LinearLayout buildHomePane() {
         LinearLayout pane = new LinearLayout(this);
         pane.setOrientation(LinearLayout.VERTICAL);
-        pane.setPadding(dp(16), dp(8), dp(16), dp(96));
+        pane.setPadding(dp(16), dp(8), dp(16), dp(98));
 
         pane.addView(sectionLabel("Файли", dp(4)));
 
-        thumbsWrap = new FrameLayout(this);
-        thumbsWrap.setBackground(Gfx.glass(this, palette, 16, false));
-        thumbsWrap.setPadding(dp(6), dp(6), dp(6), dp(6));
-        ScrollView thumbsScroll = new ScrollView(this);
-        thumbsScroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
-        thumbsGrid = new LinearLayout(this); // simple single-row/column grid via GridLayout below
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(4);
-        thumbSingleGrid = grid;
-        thumbsScroll.addView(grid, new ScrollView.LayoutParams(-1, -2));
-        thumbsWrap.addView(thumbsScroll, new FrameLayout.LayoutParams(-1, dp(104)));
-        pane.addView(thumbsWrap, new LinearLayout.LayoutParams(-1, dp(104)));
+        filesHost = new LinearLayout(this);
+        filesHost.setOrientation(LinearLayout.VERTICAL);
+        pane.addView(filesHost, new LinearLayout.LayoutParams(-1, -2));
 
         pane.addView(sectionLabel("Як передати", dp(16)));
 
         modesList = new LinearLayout(this);
         modesList.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams modesLp = new LinearLayout.LayoutParams(-1, -2);
-        modesLp.topMargin = dp(0);
         modesList.addView(buildModeCard(Icons.LOCAL, "Локальна мережа", "NFC-дотик + Wi-Fi, без налаштувань", 0, "local"));
         modesList.addView(buildModeCard(Icons.DIRECT, "Wi-Fi Direct", "Найшвидше, 10–30 МБ/с, без роутера", 1, "direct"));
         modesList.addView(buildModeCard(Icons.BT, "Bluetooth", "Без Wi-Fi, повільніше (~0.2 МБ/с)", 2, "bt"));
@@ -383,10 +489,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         return pane;
     }
 
-    private GridLayout thumbSingleGrid;
-
     private TextView sectionLabel(String text, int topMargin) {
-        TextView t = new TextView(this);
+        TextView t = new ThemedTextView(this, ThemedTextView.MUTE);
         t.setText(text.toUpperCase());
         t.setTextSize(10.3f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -411,9 +515,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        View ic = iconChip(icon);
+        View ic = new GlassIconView(this, icon, 6, GlassIconView.CHIP, GlassIconView.ACCENT);
         row.addView(ic, dp(28), dp(28));
-        TextView t = new TextView(this);
+        TextView t = new ThemedTextView(this, ThemedTextView.FG);
         t.setText(title);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextSize(12.8f);
@@ -426,7 +530,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         if (idx == 0) dotLocal = dot; else if (idx == 1) dotDirect = dot; else dotBt = dot;
 
         card.addView(row);
-        TextView d = new TextView(this);
+        TextView d = new ThemedTextView(this, ThemedTextView.MUTE);
         d.setText(desc);
         d.setTextSize(10.5f);
         d.setMaxLines(1);
@@ -442,32 +546,12 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         return card;
     }
 
-    private View iconChip(String icon) {
-        View v = new View(this) {
-            private Palette lastPalette;
-            @Override protected void onDraw(android.graphics.Canvas c) {
-                if (lastPalette != palette) {
-                    GradientDrawable d = new GradientDrawable();
-                    d.setCornerRadius(Gfx.dpf(getContext(), 9));
-                    d.setColor(palette.accAlpha(20));
-                    setBackground(d);
-                    lastPalette = palette;
-                }
-                int w = getWidth(), h = getHeight(), pad = dp(6);
-                android.graphics.drawable.Drawable icn = Icons.drawable(icon, palette.acc);
-                icn.setBounds(pad, pad, w - pad, h - pad);
-                icn.draw(c);
-            }
-        };
-        return v;
-    }
-
     // ---------- receive pane ----------
 
     private LinearLayout buildReceivePane() {
         LinearLayout pane = new LinearLayout(this);
         pane.setOrientation(LinearLayout.VERTICAL);
-        pane.setPadding(dp(16), dp(8), dp(16), dp(96));
+        pane.setPadding(dp(16), dp(8), dp(16), dp(98));
         pane.addView(sectionLabel("Отримати файл", dp(4)));
         pane.addView(recvHint("Роздача вимикається автоматично. Обери, як приймаєш.", dp(0), dp(12)));
         pane.addView(recvItem(Icons.DIRECT, "По Wi-Fi Direct", "Прикладіть пристрої — підключення саме", () -> activate("direct")));
@@ -477,7 +561,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     private TextView recvHint(String text, int topMargin, int bottomMargin) {
-        TextView t = new TextView(this);
+        TextView t = new ThemedTextView(this, ThemedTextView.MUTE);
         t.setText(text);
         t.setTextSize(10.9f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -497,15 +581,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         row.setTag("recvitem");
         row.setBackground(Gfx.glass(this, palette, 16, false));
 
-        View ic = iconChip32(icon);
+        View ic = new GlassIconView(this, icon, 8, GlassIconView.CHIP, GlassIconView.ACCENT);
         row.addView(ic, dp(32), dp(32));
         LinearLayout txt = new LinearLayout(this);
         txt.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams txtLp = new LinearLayout.LayoutParams(-2, -2);
         txtLp.leftMargin = dp(10);
-        TextView t = new TextView(this);
+        TextView t = new ThemedTextView(this, ThemedTextView.FG);
         t.setText(title); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextSize(12.3f);
-        TextView d = new TextView(this);
+        TextView d = new ThemedTextView(this, ThemedTextView.MUTE);
         d.setText(desc); d.setTextSize(10.2f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2);
         dlp.topMargin = dp(2);
@@ -518,26 +602,6 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         return row;
     }
 
-    private View iconChip32(String icon) {
-        View v = new View(this) {
-            private Palette lastPalette;
-            @Override protected void onDraw(android.graphics.Canvas c) {
-                if (lastPalette != palette) {
-                    GradientDrawable d = new GradientDrawable();
-                    d.setCornerRadius(Gfx.dpf(getContext(), 9));
-                    d.setColor(palette.accAlpha(20));
-                    setBackground(d);
-                    lastPalette = palette;
-                }
-                int w = getWidth(), h = getHeight(), pad = dp(8);
-                android.graphics.drawable.Drawable icn = Icons.drawable(icon, palette.acc);
-                icn.setBounds(pad, pad, w - pad, h - pad);
-                icn.draw(c);
-            }
-        };
-        return v;
-    }
-
     // ---------- tab bar ----------
 
     private LinearLayout buildTabBar() {
@@ -546,30 +610,24 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(24), 0, dp(18), 0);
         bar.setBackground(Gfx.glass(this, palette, 20, false));
-        // the floating "+" FAB pokes 40dp above this bar via a negative margin (see fab below);
-        // LinearLayout clips children to its own bounds by default, which would cut it in half.
-        bar.setClipChildren(false);
-        bar.setClipToPadding(false);
 
         tabHome = tab(Icons.HOME, "Головна");
         tabHome.setOnClickListener(v -> setPane(0));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(54), -1);
-        bar.addView(tabHome, tlp);
+        bar.addView(tabHome, new LinearLayout.LayoutParams(dp(54), -1));
+        tabIcons[0] = (ImageView) ((LinearLayout) tabHome).getChildAt(0);
+        tabLabels[0] = (TextView) ((LinearLayout) tabHome).getChildAt(1);
 
         View space1 = new View(this);
         bar.addView(space1, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        fab = fabButton();
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(62), dp(62));
-        flp.topMargin = dp(-40);
-        bar.addView(fab, flp);
-
         View space2 = new View(this);
-        bar.addView(space2, new LinearLayout.LayoutParams(0, -1, 1f));
+        bar.addView(space2, new LinearLayout.LayoutParams(0, -1, 2f));
 
         tabReceive = tab(Icons.RECEIVE, "Отримати");
         tabReceive.setOnClickListener(v -> setPane(1));
         bar.addView(tabReceive, new LinearLayout.LayoutParams(dp(54), -1));
+        tabIcons[1] = (ImageView) ((LinearLayout) tabReceive).getChildAt(0);
+        tabLabels[1] = (TextView) ((LinearLayout) tabReceive).getChildAt(1);
         return bar;
     }
 
@@ -577,13 +635,14 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setGravity(Gravity.CENTER_HORIZONTAL);
-        android.widget.ImageView iv = new android.widget.ImageView(this);
+        ImageView iv = new ImageView(this);
         iv.setImageDrawable(Icons.drawable(icon, palette.fgMute));
         t.addView(iv, dp(18), dp(18));
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextSize(9.3f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(palette.fgMute);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.topMargin = dp(3);
         tv.setLayoutParams(lp);
@@ -591,26 +650,11 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         return t;
     }
 
-    private View fabButton() {
-        View v = new View(this) {
-            private Palette lastPalette;
-            @Override protected void onDraw(android.graphics.Canvas c) {
-                if (lastPalette != palette) { setBackground(Gfx.glass(getContext(), palette, 31, false)); lastPalette = palette; }
-                int w = getWidth(), h = getHeight(), pad = dp(19);
-                android.graphics.drawable.Drawable icn = Icons.drawable(Icons.PLUS, palette.acc);
-                icn.setBounds(pad, pad, w - pad, h - pad);
-                icn.draw(c);
-            }
-        };
-        v.setOnClickListener(x -> addFile());
-        Gfx.pressScale(v, 0.93f);
-        return v;
-    }
-
     // ---------- active mode (fullscreen pulse) ----------
 
     private final class ActiveMode {
         FrameLayout root;
+        LinearLayout col;
         PulseIconView pulse;
         TextView title, desc, meta;
         View stop;
@@ -622,8 +666,12 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         a.root.setVisibility(View.GONE);
         a.root.setAlpha(0f);
         a.root.setScaleX(0.94f); a.root.setScaleY(0.94f);
+        a.root.setBackgroundColor(palette.bg);
+        a.root.setClickable(true);
+        a.root.setFocusable(true);
 
         LinearLayout col = new LinearLayout(this);
+        a.col = col;
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
         col.setPadding(dp(32), dp(26), dp(32), dp(26));
@@ -633,7 +681,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         a.pulse.setIcon(icon);
         col.addView(a.pulse, dp(92), dp(92));
 
-        a.title = new TextView(this);
+        a.title = new ThemedTextView(this, ThemedTextView.FG);
         a.title.setText(title);
         a.title.setTypeface(Typeface.DEFAULT_BOLD);
         a.title.setTextSize(15.5f);
@@ -642,35 +690,30 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         tlp.topMargin = dp(20); tlp.bottomMargin = dp(6);
         col.addView(a.title, tlp);
 
-        a.desc = new TextView(this);
+        a.desc = new ThemedTextView(this, ThemedTextView.MUTE);
         a.desc.setText(desc);
         a.desc.setTextSize(11.3f);
         a.desc.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(230), -2);
         col.addView(a.desc, dlp);
 
-        a.meta = new TextView(this);
+        a.meta = new ThemedTextView(this, ThemedTextView.DIM);
         a.meta.setTextSize(10.3f);
         a.meta.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
         mlp.topMargin = dp(14);
         col.addView(a.meta, mlp);
 
-        a.stop = new TextView(this) {
-            private Palette lastPalette;
-            @Override protected void onDraw(android.graphics.Canvas c) {
-                if (lastPalette != palette) { setBackground(Gfx.glass(getContext(), palette, 15, false)); lastPalette = palette; }
-            }
-        };
-        ((TextView) a.stop).setText("Зупинити");
-        ((TextView) a.stop).setGravity(Gravity.CENTER);
-        ((TextView) a.stop).setTypeface(Typeface.DEFAULT_BOLD);
-        ((TextView) a.stop).setTextSize(12.3f);
+        TextView stop = new ThemedTextView(this, ThemedTextView.FG, 15f);
+        stop.setText("Зупинити");
+        stop.setTypeface(Typeface.DEFAULT_BOLD);
+        stop.setTextSize(12.3f);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, dp(42));
         slp.topMargin = dp(22);
-        a.stop.setPadding(dp(24), 0, dp(24), 0);
-        a.stop.setOnClickListener(v -> stopTransfer());
-        col.addView(a.stop, slp);
+        stop.setPadding(dp(24), 0, dp(24), 0);
+        stop.setOnClickListener(v -> stopTransfer());
+        col.addView(stop, slp);
+        a.stop = stop;
 
         a.root.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         activeOverlayHost.addView(a.root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -688,7 +731,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         ActiveMode a = activeModeFor(key);
         a.root.setVisibility(View.VISIBLE);
         a.root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
+                .setInterpolator(new OvershootInterpolator(1.1f)).start();
         a.pulse.startPulsing();
         if ("direct".equals(key)) startFast();
         else if ("bt".equals(key)) { if (Share.active()) startBtSend(); }
@@ -733,13 +776,38 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         }
 
         boolean hasFile = Share.active();
-        thumbSingleGrid.removeAllViews();
-        if (hasFile) {
-            thumbSingleGrid.addView(buildThumb(extOf(Share.name), Share.size >= 0 ? MainActivity.human(Share.size) : ""));
-        }
-
-        if (activeMode == null && Receiver.busy) {
-            // passive NFC receive in progress; no dedicated overlay key for it, status goes through Share.listener
+        String key = hasFile
+                ? Share.name + "|" + Share.size + "|" + Share.mime
+                : "none";
+        if (filesHost != null && !key.equals(thumbKey)) {
+            thumbKey = key;
+            filesHost.removeAllViews();
+            thumbView = null;
+            if (hasFile) {
+                filesGrid = new GridLayout(this);
+                filesGrid.setColumnCount(4);
+                View thumb = buildThumb(extOf(Share.name), Share.size >= 0 ? human(Share.size) : "");
+                thumbView = thumb;
+                filesGrid.addView(thumb);
+                filesHost.addView(filesGrid, new LinearLayout.LayoutParams(-1, -2));
+                Themed.applyTree(thumb, palette);
+                thumb.setScaleX(0.5f);
+                thumb.setScaleY(0.5f);
+                thumb.setAlpha(0f);
+                thumb.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(250)
+                        .setInterpolator(new OvershootInterpolator(2.2f)).start();
+            } else {
+                TextView pick = new ThemedTextView(this, ThemedTextView.ACC, 15f);
+                pick.setText("Вибрати файл");
+                pick.setTextSize(12.5f);
+                pick.setTypeface(Typeface.DEFAULT_BOLD);
+                pick.setPadding(dp(18), 0, dp(18), 0);
+                pick.setOnClickListener(v -> addFile());
+                pick.applyPalette(palette);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, dp(46));
+                plp.topMargin = dp(2);
+                filesHost.addView(pick, plp);
+            }
         }
     }
 
@@ -753,42 +821,26 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private View buildThumb(String ext, String size) {
         FrameLayout t = new FrameLayout(this);
-        // the "rm" (x) button below pokes 5dp past this view's own edge via a negative margin;
-        // FrameLayout clips children to its own bounds by default, which cut it off.
         t.setClipChildren(false);
         t.setClipToPadding(false);
-        GradientDrawable bgd = Gfx.glass(this, palette, 13, true);
-        t.setBackground(bgd);
+        t.setBackground(Gfx.glass(this, palette, 13, true));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
-        TextView extTv = new TextView(this);
+        TextView extTv = new ThemedTextView(this, ThemedTextView.FG);
         extTv.setText(ext);
-        extTv.setTextColor(palette.fg);
         extTv.setTypeface(Typeface.DEFAULT_BOLD);
         extTv.setTextSize(9.2f);
         extTv.setGravity(Gravity.CENTER);
         col.addView(extTv);
-        TextView szTv = new TextView(this);
+        TextView szTv = new ThemedTextView(this, ThemedTextView.MUTE);
         szTv.setText(size);
-        szTv.setTextColor(palette.fgMute);
         szTv.setTextSize(7.8f);
         szTv.setGravity(Gravity.CENTER);
         col.addView(szTv);
         t.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
-        View rm = new View(this) {
-            private Palette lastPalette;
-            @Override protected void onDraw(android.graphics.Canvas c) {
-                if (lastPalette != palette) { setBackground(Gfx.glassCircle(getContext(), palette)); lastPalette = palette; }
-                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                p.setColor(palette.fgDim);
-                p.setStrokeWidth(Gfx.dpf(getContext(), 1.4f));
-                int w = getWidth(), h = getHeight(), pad = dp(4);
-                c.drawLine(pad, pad, w - pad, h - pad, p);
-                c.drawLine(w - pad, pad, pad, h - pad, p);
-            }
-        };
+        GlassIconView rm = new GlassIconView(this, Icons.CLOSE, 4, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
         rm.setOnClickListener(v -> { Direct.stop(); Share.stop(); Bt.stopListen(); refresh(); });
         FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(16), dp(16));
         rmLp.gravity = Gravity.TOP | Gravity.END;
@@ -1053,6 +1105,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         topBar.setVisibility(View.INVISIBLE);
         paneStack.setVisibility(View.INVISIBLE);
         tabBar.setVisibility(View.INVISIBLE);
+        fab.setVisibility(View.INVISIBLE);
         settingsOpen = true;
         settings.open(palette, screenW > 0 ? screenW : root.getWidth());
     }
@@ -1060,6 +1113,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     @Override
     public void onBackPressed() {
         if (settingsOpen) { onClose(); return; }
+        if (activeMode != null) { stopTransfer(); return; }
         super.onBackPressed();
     }
 
@@ -1095,18 +1149,18 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             topBar.setVisibility(View.VISIBLE);
             paneStack.setVisibility(View.VISIBLE);
             tabBar.setVisibility(View.VISIBLE);
+            fab.setVisibility(View.VISIBLE);
         });
     }
 
     @Override public void onThemeMode(int mode) {
         Prefs.setThemeMode(this, mode);
-        applyThemeChange();
+        animatePaletteTo(Palette.of(Prefs.accent(this), resolveLight()));
     }
 
     @Override public void onAccent(int color) {
         Prefs.setAccent(this, color);
-        palette = Palette.of(color, palette.light);
-        applyPaletteToAll();
+        animatePaletteTo(Palette.of(color, resolveLight()));
     }
 
     @Override public void onMatrixToggle(boolean on) {
@@ -1141,36 +1195,93 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         ui.postDelayed(onDone, 700);
     }
 
-    private void applyThemeChange() {
-        palette = Palette.of(palette.acc, resolveLight());
-        applyPaletteToAll();
+    // ---------- palette ----------
+
+    private void animatePaletteTo(Palette target) {
+        if (paletteAnim != null) {
+            paletteAnim.removeAllListeners();
+            paletteAnim.cancel();
+            paletteAnim = null;
+        }
+        final Palette from = palette;
+        if (from.acc == target.acc && from.light == target.light) {
+            palette = target;
+            applyPaletteToAll();
+            return;
+        }
+        paletteAnim = ValueAnimator.ofFloat(0f, 1f);
+        paletteAnim.setDuration(450);
+        paletteAnim.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+        paletteAnim.addUpdateListener(a -> {
+            palette = Palette.lerp(from, target, (float) a.getAnimatedValue());
+            applyPaletteToAll();
+        });
+        paletteAnim.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                palette = target;
+                applyPaletteToAll();
+            }
+        });
+        paletteAnim.start();
     }
 
     private void applyPaletteToAll() {
-        bg.setPalette(palette);
-        refresh();
+        if (bg != null) bg.setPalette(palette);
+        if (fade != null) fade.setPalette(palette);
+        if (tabBar != null) tabBar.setBackground(Gfx.glass(this, palette, 20, false));
+        if (modesList != null) {
+            for (int i = 0; i < modesList.getChildCount(); i++) {
+                modesList.getChildAt(i).setBackground(Gfx.glass(this, palette, 17, false));
+            }
+        }
+        if (recvPane != null) {
+            for (int i = 0; i < recvPane.getChildCount(); i++) {
+                View v = recvPane.getChildAt(i);
+                if ("recvitem".equals(v.getTag())) v.setBackground(Gfx.glass(this, palette, 16, false));
+            }
+        }
+        if (thumbView != null) thumbView.setBackground(Gfx.glass(this, palette, 13, true));
+        ActiveMode[] modes = {activeLocal, activeDirect, activeBt};
+        for (ActiveMode a : modes) {
+            if (a == null) continue;
+            a.root.setBackgroundColor(palette.bg);
+            a.pulse.setPalette(palette);
+        }
+        if (root != null) Themed.applyTree(root, palette);
+        setDot(dotLocal, nfc == null || nfc.isEnabled());
+        setDot(dotDirect, true);
+        setDot(dotBt, true);
         tabBar.setBackground(Gfx.glass(this, palette, 20, false));
-        setTabActive(tabHome, paneIdx == 0);
-        setTabActive(tabReceive, paneIdx == 1);
-        thumbsWrap.setBackground(Gfx.glass(this, palette, 16, false));
-        for (int i = 0; i < modesList.getChildCount(); i++) {
-            modesList.getChildAt(i).setBackground(Gfx.glass(this, palette, 17, false));
-        }
-        for (int i = 0; i < recvPane.getChildCount(); i++) {
-            View v = recvPane.getChildAt(i);
-            if ("recvitem".equals(v.getTag())) v.setBackground(Gfx.glass(this, palette, 16, false));
-        }
+        if (tabLabels[0] != null) setTabActive(tabHome, paneIdx == 0, false);
+        if (tabLabels[1] != null) setTabActive(tabReceive, paneIdx == 1, false);
+        if (fab != null) fab.applyPalette(palette);
         if (settings != null) settings.applyPalette(palette);
-        // most custom views pull `palette` live in onDraw(); a redraw pass is enough to re-skin them.
-        root.invalidate();
-        invalidateTree(root);
+        applySystemBars();
+        if (root != null) root.invalidate();
     }
 
-    private void invalidateTree(View v) {
-        v.invalidate();
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) invalidateTree(g.getChildAt(i));
+    private void applySystemBars() {
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        View dec = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(palette.light ? mask : 0, mask);
+            }
+        } else {
+            int flags = dec.getSystemUiVisibility();
+            flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (palette.light) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            } else {
+                flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            }
+            dec.setSystemUiVisibility(flags);
         }
     }
 }

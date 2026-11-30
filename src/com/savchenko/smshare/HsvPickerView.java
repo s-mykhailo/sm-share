@@ -17,10 +17,26 @@ import android.view.View;
 final class HsvPickerView extends View {
     interface Listener { void onColorChanged(int color); }
 
+    private static final int[] RAINBOW = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF,
+            0xFF0000FF, 0xFFFF00FF, 0xFFFF0000};
+
     private final float svHeight, gap, hueHeight, thumbR, hueThumbR, corner;
     private float curH = 0.49f, curS = 0.7f, curV = 0.88f;
     private Listener listener;
     private boolean draggingSv, draggingHue;
+
+    private final Paint satPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint valPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint huePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint thumbRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint thumbFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint thumbBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF svRect = new RectF();
+    private final RectF hueRect = new RectF();
+    private final float[] hsv = new float[3];
+    private LinearGradient satShader, hueShader;
+    private int shaderW = -1;
+    private float shaderHue = -1f;
 
     HsvPickerView(Context ctx) {
         super(ctx);
@@ -30,19 +46,30 @@ final class HsvPickerView extends View {
         thumbR = Gfx.dpf(ctx, 7);
         hueThumbR = Gfx.dpf(ctx, 8);
         corner = Gfx.dpf(ctx, 12);
+
+        valPaint.setShader(new LinearGradient(0, 0, 0, svHeight, Color.TRANSPARENT, Color.BLACK,
+                Shader.TileMode.CLAMP));
+        thumbRing.setColor(0x73000000);
+        thumbRing.setStyle(Paint.Style.STROKE);
+        thumbRing.setStrokeWidth(Gfx.dpf(ctx, 1));
+        thumbFill.setColor(Color.WHITE);
+        thumbBorder.setColor(Color.WHITE);
+        thumbBorder.setStyle(Paint.Style.STROKE);
+        thumbBorder.setStrokeWidth(Gfx.dpf(ctx, 2));
     }
 
     void setListener(Listener l) { listener = l; }
 
     void setColor(int color) {
-        float[] hsv = new float[3];
         Color.colorToHSV(color, hsv);
         curH = hsv[0] / 360f; curS = hsv[1]; curV = hsv[2];
+        shaderW = -1;
         invalidate();
     }
 
     int getColor() {
-        return Color.HSVToColor(new float[]{curH * 360f, curS, curV});
+        hsv[0] = curH * 360f; hsv[1] = curS; hsv[2] = curV;
+        return Color.HSVToColor(hsv);
     }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
@@ -52,45 +79,37 @@ final class HsvPickerView extends View {
 
     @Override protected void onDraw(Canvas c) {
         int w = getWidth();
-        int hueColor = Color.HSVToColor(new float[]{curH * 360f, 1f, 1f});
+        if (w == 0) return;
+        hsv[0] = curH * 360f; hsv[1] = 1f; hsv[2] = 1f;
+        int hueColor = Color.HSVToColor(hsv);
+        if (w != shaderW || curH != shaderHue) {
+            satShader = new LinearGradient(0, 0, w, 0, Color.WHITE, hueColor, Shader.TileMode.CLAMP);
+            hueShader = new LinearGradient(0, 0, w, 0, RAINBOW, null, Shader.TileMode.CLAMP);
+            satPaint.setShader(satShader);
+            huePaint.setShader(hueShader);
+            shaderW = w;
+            shaderHue = curH;
+        }
 
-        RectF svRect = new RectF(0, 0, w, svHeight);
-        Paint satPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        satPaint.setShader(new LinearGradient(0, 0, w, 0, Color.WHITE, hueColor, Shader.TileMode.CLAMP));
+        svRect.set(0, 0, w, svHeight);
         c.drawRoundRect(svRect, corner, corner, satPaint);
-
-        Paint valPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        valPaint.setShader(new LinearGradient(0, 0, 0, svHeight, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP));
         c.drawRoundRect(svRect, corner, corner, valPaint);
 
         float thumbX = curS * w, thumbY = (1 - curV) * svHeight;
         drawThumb(c, thumbX, thumbY, thumbR);
 
         float hueTop = svHeight + gap;
-        RectF hueRect = new RectF(0, hueTop, w, hueTop + hueHeight);
-        int[] rainbow = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000};
-        Paint huePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        huePaint.setShader(new LinearGradient(0, 0, w, 0, rainbow, null, Shader.TileMode.CLAMP));
+        hueRect.set(0, hueTop, w, hueTop + hueHeight);
         c.drawRoundRect(hueRect, hueHeight / 2f, hueHeight / 2f, huePaint);
 
         drawThumb(c, curH * w, hueTop + hueHeight / 2f, hueThumbR);
     }
 
     private void drawThumb(Canvas c, float x, float y, float r) {
-        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ring.setColor(0x73000000);
-        ring.setStyle(Paint.Style.STROKE);
-        ring.setStrokeWidth(Gfx.dpf(getContext(), 1));
-        c.drawCircle(x, y, r + Gfx.dpf(getContext(), 1), ring);
-        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fill.setColor(Color.WHITE);
-        fill.setStyle(Paint.Style.FILL);
-        c.drawCircle(x, y, r, fill);
-        Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-        border.setColor(Color.WHITE);
-        border.setStyle(Paint.Style.STROKE);
-        border.setStrokeWidth(Gfx.dpf(getContext(), 2));
-        c.drawCircle(x, y, r, border);
+        float one = Gfx.dpf(getContext(), 1);
+        c.drawCircle(x, y, r + one, thumbRing);
+        c.drawCircle(x, y, r, thumbFill);
+        c.drawCircle(x, y, r, thumbBorder);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
