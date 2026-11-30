@@ -307,6 +307,17 @@ final class Share {
         out.flush();
     }
 
+    /** Розмір для Content-Length, якщо він не був відомий при виборі файлу. */
+    private static long knownSize(Item it) {
+        if (it.file != null) return it.file.length();
+        if (it.uri != null && app != null) {
+            try (AssetFileDescriptor afd = app.getContentResolver().openAssetFileDescriptor(it.uri, "r")) {
+                if (afd != null) return afd.getLength();
+            } catch (Exception ignored) {}
+        }
+        return -1;
+    }
+
     private static void serveFile(OutputStream out, Item it, int index, int count, boolean headOnly) throws Exception {
         InputStream src = null;
         try {
