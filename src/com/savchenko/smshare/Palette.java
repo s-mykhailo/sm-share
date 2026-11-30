@@ -38,20 +38,21 @@ final class Palette {
         if (light) {
             bg = 0xFFECEAF6; fg = 0xFF201C30;
             fgDim = argb(0xC7, fg); fgMute = argb(0x6B, fg);
-            panelBg = argb(0x61, Color.WHITE); panelBd = argb(0x6B, Color.WHITE);
-            panelBgStrong = argb(0x9E, Color.WHITE);
-            panelHi = argb(0xD9, Color.WHITE); // inset top highlight .85
-            panelShadow = argb(0x42, 0xFF4C35A0); // rgba(76,53,160,.26)
+            panelBg = argb(0x70, Color.WHITE); panelBd = argb(0x85, Color.WHITE);
+            panelBgStrong = argb(0xB0, Color.WHITE);
+            panelHi = argb(0xEB, Color.WHITE); // inset top highlight .92
+            panelShadow = argb(0x5C, 0xFF4C35A0); // soft violet drop shadow, now clearly visible
             ok = 0xFF1F9D55; warn = 0xFFB4790F; bad = 0xFFD6453F;
             fadeFrom = argb(0xEB, Color.WHITE); fadeMid1 = argb(0xD1, Color.WHITE); fadeMid2 = argb(0x6B, Color.WHITE);
         } else {
             bg = 0xFF0A0912; fg = Color.WHITE;
             fgDim = argb(0xB8, fg); fgMute = argb(0x75, fg);
-            // exact concept fill (.085 / .16) - the layered sheen, inset highlight and
-            // light-catching border in Gfx.GlassDrawable carry the "frosted glass" read.
-            panelBg = argb(0x16, Color.WHITE); panelBd = argb(0x28, Color.WHITE);
-            panelBgStrong = argb(0x29, Color.WHITE);
-            panelHi = argb(0x21, Color.WHITE); // inset top highlight .13
+            // Slightly richer fill than the exact concept (.085 / .16) so the glass reads
+            // clearly; still translucent enough for the blobs to shine through. The layered
+            // sheen, top light edge and border in Gfx.GlassDrawable do the rest.
+            panelBg = argb(0x26, Color.WHITE); panelBd = argb(0x38, Color.WHITE);
+            panelBgStrong = argb(0x40, Color.WHITE);
+            panelHi = argb(0x3D, Color.WHITE); // inset top highlight .24
             panelShadow = 0;
             ok = 0xFF5FE08A; warn = 0xFFF2C14E; bad = 0xFFF06A6A;
             fadeFrom = argb(0xD9, Color.BLACK); fadeMid1 = argb(0xC7, Color.BLACK); fadeMid2 = argb(0x66, Color.BLACK);
