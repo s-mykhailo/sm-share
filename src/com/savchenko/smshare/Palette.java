@@ -12,6 +12,7 @@ final class Palette {
 
     final int bg, fg, fgDim, fgMute;
     final int panelBg, panelBd, panelBgStrong;
+    final int panelHi, panelShadow; // inset top highlight; soft violet drop shadow (light only)
     final int ok, warn, bad;
     final int fadeFrom, fadeMid1, fadeMid2; // fade-top gradient stops (alpha baked in), transparent end implicit
     final int screenBg; // --bg tinted 15% toward accent, like .screen{background}
@@ -25,33 +26,38 @@ final class Palette {
         this.light = light;
         bg = c[0]; fg = c[1]; fgDim = c[2]; fgMute = c[3];
         panelBg = c[4]; panelBd = c[5]; panelBgStrong = c[6];
-        ok = c[7]; warn = c[8]; bad = c[9];
-        fadeFrom = c[10]; fadeMid1 = c[11]; fadeMid2 = c[12];
+        panelHi = c[7]; panelShadow = c[8];
+        ok = c[9]; warn = c[10]; bad = c[11];
+        fadeFrom = c[12]; fadeMid1 = c[13]; fadeMid2 = c[14];
         screenBg = mix(bg, acc, 85);
     }
 
     private static int[] build(int acc, boolean light) {
-        int bg, fg, fgDim, fgMute, panelBg, panelBd, panelBgStrong, ok, warn, bad, fadeFrom, fadeMid1, fadeMid2;
+        int bg, fg, fgDim, fgMute, panelBg, panelBd, panelBgStrong, panelHi, panelShadow,
+                ok, warn, bad, fadeFrom, fadeMid1, fadeMid2;
         if (light) {
             bg = 0xFFECEAF6; fg = 0xFF201C30;
             fgDim = argb(0xC7, fg); fgMute = argb(0x6B, fg);
             panelBg = argb(0x61, Color.WHITE); panelBd = argb(0x6B, Color.WHITE);
             panelBgStrong = argb(0x9E, Color.WHITE);
+            panelHi = argb(0xD9, Color.WHITE); // inset top highlight .85
+            panelShadow = argb(0x42, 0xFF4C35A0); // rgba(76,53,160,.26)
             ok = 0xFF1F9D55; warn = 0xFFB4790F; bad = 0xFFD6453F;
             fadeFrom = argb(0xEB, Color.WHITE); fadeMid1 = argb(0xD1, Color.WHITE); fadeMid2 = argb(0x6B, Color.WHITE);
         } else {
             bg = 0xFF0A0912; fg = Color.WHITE;
             fgDim = argb(0xB8, fg); fgMute = argb(0x75, fg);
-            // the concept leans on backdrop-filter:blur to make an 8% fill read as "frosted glass";
-            // Android has no real backdrop blur here (see TODO.md), so a flat 8% fill over the
-            // animated background reads as no panel at all - bumped up to stay visible unblurred.
-            panelBg = argb(0x3D, Color.WHITE); panelBd = argb(0x4A, Color.WHITE);
-            panelBgStrong = argb(0x52, Color.WHITE);
+            // exact concept fill (.085 / .16) - the layered sheen, inset highlight and
+            // light-catching border in Gfx.GlassDrawable carry the "frosted glass" read.
+            panelBg = argb(0x16, Color.WHITE); panelBd = argb(0x28, Color.WHITE);
+            panelBgStrong = argb(0x29, Color.WHITE);
+            panelHi = argb(0x21, Color.WHITE); // inset top highlight .13
+            panelShadow = 0;
             ok = 0xFF5FE08A; warn = 0xFFF2C14E; bad = 0xFFF06A6A;
             fadeFrom = argb(0xD9, Color.BLACK); fadeMid1 = argb(0xC7, Color.BLACK); fadeMid2 = argb(0x66, Color.BLACK);
         }
-        return new int[]{bg, fg, fgDim, fgMute, panelBg, panelBd, panelBgStrong, ok, warn, bad,
-                fadeFrom, fadeMid1, fadeMid2};
+        return new int[]{bg, fg, fgDim, fgMute, panelBg, panelBd, panelBgStrong, panelHi, panelShadow,
+                ok, warn, bad, fadeFrom, fadeMid1, fadeMid2};
     }
 
     static Palette of(int acc, boolean light) { return new Palette(acc, light); }
@@ -61,11 +67,11 @@ final class Palette {
         if (t <= 0f) return a;
         if (t >= 1f) return b;
         int acc = lerpColor(a.acc, b.acc, t);
-        int[] c = new int[13];
+        int[] c = new int[15];
         int[] ac = {a.bg, a.fg, a.fgDim, a.fgMute, a.panelBg, a.panelBd, a.panelBgStrong,
-                a.ok, a.warn, a.bad, a.fadeFrom, a.fadeMid1, a.fadeMid2};
+                a.panelHi, a.panelShadow, a.ok, a.warn, a.bad, a.fadeFrom, a.fadeMid1, a.fadeMid2};
         int[] bc = {b.bg, b.fg, b.fgDim, b.fgMute, b.panelBg, b.panelBd, b.panelBgStrong,
-                b.ok, b.warn, b.bad, b.fadeFrom, b.fadeMid1, b.fadeMid2};
+                b.panelHi, b.panelShadow, b.ok, b.warn, b.bad, b.fadeFrom, b.fadeMid1, b.fadeMid2};
         for (int i = 0; i < c.length; i++) c[i] = lerpColor(ac[i], bc[i], t);
         return new Palette(acc, t < 0.5f ? a.light : b.light, c);
     }

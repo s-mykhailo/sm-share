@@ -116,8 +116,8 @@ class FabView extends View implements Themed {
         Context ctx = getContext();
         setBackground(Gfx.glassCircle(ctx, p));
         Icons.setTint(plus, p.acc);
-        ring.setColor(p.accAlpha(45));
-        ring.setStrokeWidth(Gfx.dpf(ctx, 1.5f));
+        ring.setColor(p.accAlpha(38));
+        ring.setStrokeWidth(Gfx.dpf(ctx, 1f));
         invalidate();
     }
 
