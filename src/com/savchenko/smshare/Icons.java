@@ -4,6 +4,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 
@@ -28,7 +29,6 @@ final class Icons {
         private final Path fillPath = new Path();
         private final Path dimPath = new Path();
         private final Path strokePath = new Path();
-        private final RectF bounds = new RectF();
         private float dimFactor;
         private int color, alpha = 255;
 
@@ -153,11 +153,15 @@ final class Icons {
         }
 
         @Override public void draw(Canvas c) {
-            bounds.set(getBounds());
-            if (bounds.width() <= 0 || bounds.height() <= 0) return;
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            // Always fit the 24x24 art in a centred square: a non-square (e.g. partially
+            // re-measured) view must not stretch or clip the icon.
+            float s = Math.min(b.width(), b.height()) / 24f;
+            float dx = b.left + (b.width() - 24f * s) / 2f;
+            float dy = b.top + (b.height() - 24f * s) / 2f;
             int save = c.save();
-            c.translate(bounds.left, bounds.top);
-            float s = bounds.width() / 24f;
+            c.translate(dx, dy);
             c.scale(s, s);
             if (!dimPath.isEmpty()) c.drawPath(dimPath, dim);
             if (!fillPath.isEmpty()) c.drawPath(fillPath, fill);

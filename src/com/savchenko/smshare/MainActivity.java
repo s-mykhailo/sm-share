@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.IntentFilter;
 import android.content.ComponentName;
@@ -45,6 +46,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -64,6 +66,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private static final String APK_MIME = "application/vnd.android.package-archive";
     private static final int REQ_PERM = 2, REQ_BT = 3, REQ_DISC = 4, REQ_INSTALL_PERM = 5;
 
+    // Bottom chrome geometry, all in dp, applied on top of the navigation-bar inset exactly once.
+    private static final int TAB_BAR_HEIGHT_DP = 58;
+    private static final int TAB_BAR_BOTTOM_DP = 11;   // bar sits 10-12dp above the nav inset
+    private static final int FAB_SIZE_DP = 62;
+    private static final int FAB_BOTTOM_DP = 20;       // so it rises only ~13dp above the bar
+    private static final int FAB_PAD_DP = 19;
+    private static final int FILES_GRID_COLUMNS = 4;
+    private static final int TILE_SIZE_DP = 60;
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     private NfcAdapter nfc;
     private int pendingBt;
@@ -76,7 +87,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private LinearLayout modesList, homePane, recvPane, topBar, tabBar;
     private LinearLayout filesHost;
     private GridLayout filesGrid;
-    private View thumbView;
+    private final List<View> tileViews = new ArrayList<>();
     private String thumbKey;
     private boolean settingsOpen;
     private TextView modeDesc[] = new TextView[3];
@@ -127,6 +138,13 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         bg.start();
         refresh();
         refreshPermissionRows();
+        // A press animation can be cut short when the file picker opens; never leave the FAB
+        // scaled/asymmetric after coming back.
+        if (fab != null) {
+            fab.animate().cancel();
+            fab.setScaleX(1f);
+            fab.setScaleY(1f);
+        }
     }
 
     @Override
@@ -186,12 +204,12 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         tabBar = buildTabBar();
         content.addView(tabBar, bottomTabBarLp());
 
-        fab = new FabView(this, 19);
+        fab = new FabView(this, FAB_PAD_DP);
         fab.setOnClickListener(x -> addFile());
         Gfx.pressScale(fab, 0.93f);
-        fabLp = new FrameLayout.LayoutParams(dp(62), dp(62));
+        fabLp = new FrameLayout.LayoutParams(dp(FAB_SIZE_DP), dp(FAB_SIZE_DP));
         fabLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        fabLp.bottomMargin = dp(44);
+        fabLp.bottomMargin = dp(FAB_BOTTOM_DP);
         content.addView(fab, fabLp);
 
         activeOverlayHost = new FrameLayout(this);
@@ -216,15 +234,14 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         }
         final int topBarPadL = topBar.getPaddingLeft(), topBarPadT = topBar.getPaddingTop(),
                 topBarPadR = topBar.getPaddingRight(), topBarPadB = topBar.getPaddingBottom();
-        final int tabBarMarginB = dp(26);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
             int bottom = insets.getSystemWindowInsetBottom();
             topBar.setPadding(topBarPadL, topBarPadT + top, topBarPadR, topBarPadB);
             FrameLayout.LayoutParams tlp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
-            tlp.bottomMargin = tabBarMarginB + bottom;
+            tlp.bottomMargin = dp(TAB_BAR_BOTTOM_DP) + bottom;
             tabBar.setLayoutParams(tlp);
-            fabLp.bottomMargin = dp(44) + bottom;
+            fabLp.bottomMargin = dp(FAB_BOTTOM_DP) + bottom;
             fab.setLayoutParams(fabLp);
             updatePanePadding(bottom);
             ActiveMode[] modes = {activeLocal, activeDirect, activeBt};
@@ -251,9 +268,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     private FrameLayout.LayoutParams bottomTabBarLp() {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(TAB_BAR_HEIGHT_DP));
         lp.gravity = Gravity.BOTTOM;
-        lp.leftMargin = dp(14); lp.rightMargin = dp(14); lp.bottomMargin = dp(26);
+        lp.leftMargin = dp(14); lp.rightMargin = dp(14); lp.bottomMargin = dp(TAB_BAR_BOTTOM_DP);
         return lp;
     }
 
@@ -295,8 +312,14 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         return sv;
     }
 
+    /** Bottom padding so pane content can scroll clear of the bar and the FAB rising over it. */
+    private int paneBottomPad() {
+        int chrome = Math.max(TAB_BAR_HEIGHT_DP + TAB_BAR_BOTTOM_DP, FAB_BOTTOM_DP + FAB_SIZE_DP);
+        return dp(chrome + 8);
+    }
+
     private void updatePanePadding(int bottomInset) {
-        int padBottom = dp(58 + 26 + 14) + bottomInset;
+        int padBottom = paneBottomPad() + bottomInset;
         if (homePane != null) homePane.setPadding(dp(16), dp(8), dp(16), padBottom);
         if (recvPane != null) recvPane.setPadding(dp(16), dp(8), dp(16), padBottom);
     }
@@ -488,7 +511,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private LinearLayout buildHomePane() {
         LinearLayout pane = new LinearLayout(this);
         pane.setOrientation(LinearLayout.VERTICAL);
-        pane.setPadding(dp(16), dp(8), dp(16), dp(98));
+        pane.setPadding(dp(16), dp(8), dp(16), paneBottomPad());
 
         pane.addView(sectionLabel("Файли", dp(4)));
 
@@ -569,7 +592,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private LinearLayout buildReceivePane() {
         LinearLayout pane = new LinearLayout(this);
         pane.setOrientation(LinearLayout.VERTICAL);
-        pane.setPadding(dp(16), dp(8), dp(16), dp(98));
+        pane.setPadding(dp(16), dp(8), dp(16), paneBottomPad());
         pane.addView(sectionLabel("Отримати файл", dp(4)));
         pane.addView(recvHint("Роздача вимикається автоматично. Обери, як приймаєш.", dp(0), dp(12)));
         pane.addView(recvItem(Icons.DIRECT, "По Wi-Fi Direct", "Прикладіть пристрої — підключення саме", () -> activate("direct")));
@@ -755,6 +778,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     private void activate(String key) {
         activeMode = key;
         ActiveMode a = activeModeFor(key);
+        setActiveMeta(null);
         fab.setVisibility(View.INVISIBLE);
         activeOverlayHost.setElevation(dp(12));
         a.root.setVisibility(View.VISIBLE);
@@ -785,8 +809,17 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         refresh();
     }
 
+    /**
+     * Active-transfer caption: always leads with the selection summary (file count + total size),
+     * followed by the live status line when there is one.
+     */
     private void setActiveMeta(String text) {
-        if (activeMode != null) activeModeFor(activeMode).meta.setText(text);
+        if (activeMode == null) return;
+        String summary = selectionSummary();
+        TextView meta = activeModeFor(activeMode).meta;
+        if (summary == null) meta.setText(text == null ? "" : text);
+        else if (text == null || text.isEmpty()) meta.setText(summary);
+        else meta.setText(summary + "\n" + text);
     }
 
     private void onModeTap(String key) {
@@ -807,40 +840,45 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             modeDesc[2].setText("Без Wi-Fi, повільніше (~0.2 МБ/с)");
         }
 
-        boolean hasFile = Share.active();
-        String key = hasFile
-                ? Share.name + "|" + Share.size + "|" + Share.mime
-                : "none";
+        List<Share.Item> items = Share.items();
+        String key = selectionKey(items);
         if (filesHost != null && !key.equals(thumbKey)) {
             thumbKey = key;
-            filesHost.removeAllViews();
-            thumbView = null;
-            if (hasFile) {
-                filesGrid = new GridLayout(this);
-                filesGrid.setColumnCount(4);
-                View thumb = buildThumb(extOf(Share.name), Share.size >= 0 ? human(Share.size) : "");
-                thumbView = thumb;
-                filesGrid.addView(thumb);
-                filesHost.addView(filesGrid, new LinearLayout.LayoutParams(-1, -2));
-                Themed.applyTree(thumb, palette);
-                thumb.setScaleX(0.5f);
-                thumb.setScaleY(0.5f);
-                thumb.setAlpha(0f);
-                thumb.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(250)
-                        .setInterpolator(new OvershootInterpolator(2.2f)).start();
-            } else {
-                ThemedTextView pick = new ThemedTextView(this, ThemedTextView.ACC, 15f);
-                pick.setText("Вибрати файл");
-                pick.setTextSize(12.5f);
-                pick.setTypeface(Typeface.DEFAULT_BOLD);
-                pick.setPadding(dp(18), 0, dp(18), 0);
-                pick.setOnClickListener(v -> addFile());
-                pick.applyPalette(palette);
-                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, dp(46));
-                plp.topMargin = dp(2);
-                filesHost.addView(pick, plp);
-            }
+            rebuildFiles(items);
         }
+    }
+
+    /** Stable description of the whole selection; any add/remove/rename rebuilds the grid once. */
+    private static String selectionKey(List<Share.Item> items) {
+        if (items.isEmpty()) return "none";
+        StringBuilder sb = new StringBuilder();
+        for (Share.Item it : items) {
+            sb.append(it.uri).append('|').append(it.name).append('|')
+                    .append(it.size).append('|').append(it.mime).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private void rebuildFiles(List<Share.Item> items) {
+        filesHost.removeAllViews();
+        tileViews.clear();
+        // Empty selection: leave the plain empty area (no "pick a file" button), as at launch.
+        if (items.isEmpty()) return;
+
+        filesGrid = new GridLayout(this);
+        filesGrid.setColumnCount(FILES_GRID_COLUMNS);
+        filesGrid.setClipChildren(false);
+        filesGrid.setClipToPadding(false);
+        for (int i = 0; i < items.size(); i++) {
+            View tile = buildThumb(items.get(i), i);
+            tileViews.add(tile);
+            filesGrid.addView(tile);
+        }
+        View detach = buildDetachTile();
+        tileViews.add(detach);
+        filesGrid.addView(detach);
+        filesHost.addView(filesGrid, new LinearLayout.LayoutParams(-1, -2));
+        Themed.applyTree(filesGrid, palette);
     }
 
     private void setDot(View dot, boolean ok) {
@@ -851,39 +889,110 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         dot.setBackground(d);
     }
 
-    private View buildThumb(String ext, String size) {
+    private View buildThumb(final Share.Item item, final int index) {
         FrameLayout t = new FrameLayout(this);
         t.setClipChildren(false);
         t.setClipToPadding(false);
         t.setBackground(Gfx.glass(this, palette, 13, true));
+
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
         TextView extTv = new ThemedTextView(this, ThemedTextView.FG);
-        extTv.setText(ext);
+        extTv.setText(extOf(item.name));
         extTv.setTypeface(Typeface.DEFAULT_BOLD);
         extTv.setTextSize(9.2f);
         extTv.setGravity(Gravity.CENTER);
+        extTv.setSingleLine(true);
+        extTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(extTv);
         TextView szTv = new ThemedTextView(this, ThemedTextView.MUTE);
-        szTv.setText(size);
+        szTv.setText(item.size >= 0 ? human(item.size) : "");
         szTv.setTextSize(7.8f);
         szTv.setGravity(Gravity.CENTER);
+        szTv.setSingleLine(true);
         col.addView(szTv);
-        t.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        colLp.leftMargin = dp(9);
+        colLp.rightMargin = dp(9);
+        t.addView(col, colLp);
 
-        GlassIconView rm = new GlassIconView(this, Icons.CLOSE, 4, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
-        rm.setOnClickListener(v -> { Direct.stop(); Share.stop(); Bt.stopListen(); refresh(); });
-        FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(16), dp(16));
+        // Remove button lives inside the tile so it is never clipped by the grid cell.
+        GlassIconView rm = new GlassIconView(this, Icons.CLOSE, 5, GlassIconView.CIRCLE, GlassIconView.FG_DIM);
+        rm.setOnClickListener(v -> removeItem(index));
+        FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(18), dp(18));
         rmLp.gravity = Gravity.TOP | Gravity.END;
-        rmLp.topMargin = dp(-5); rmLp.rightMargin = dp(-5);
+        rmLp.topMargin = dp(1); rmLp.rightMargin = dp(1);
         t.addView(rm, rmLp);
 
         GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-        glp.width = dp(56); glp.height = dp(56);
+        glp.width = dp(TILE_SIZE_DP); glp.height = dp(TILE_SIZE_DP);
         glp.setMargins(dp(3), dp(3), dp(3), dp(3));
         t.setLayoutParams(glp);
         return t;
+    }
+
+    /** Last grid tile: same glass tile with a cross, detaches the whole selection. */
+    private View buildDetachTile() {
+        FrameLayout t = new FrameLayout(this);
+        t.setClipChildren(false);
+        t.setClipToPadding(false);
+        t.setBackground(Gfx.glass(this, palette, 13, true));
+        GlassIconView cross = new GlassIconView(this, Icons.CLOSE, 4, GlassIconView.NONE, GlassIconView.FG_DIM);
+        t.addView(cross, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
+        t.setOnClickListener(v -> confirmDetachAll());
+        Gfx.pressScale(t, 0.95f);
+        GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
+        glp.width = dp(TILE_SIZE_DP); glp.height = dp(TILE_SIZE_DP);
+        glp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        t.setLayoutParams(glp);
+        return t;
+    }
+
+    private void removeItem(int index) {
+        List<Share.Item> current = Share.items();
+        if (index < 0 || index >= current.size()) return;
+        List<Share.Item> next = new ArrayList<>(current);
+        next.remove(index);
+        Share.setAll(this, next);
+        if (next.isEmpty() && activeMode != null) stopTransfer();
+        else refresh();
+    }
+
+    private void confirmDetachAll() {
+        if (Share.items().isEmpty()) return;
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Відкріпити всі файли?")
+                .setNegativeButton("Скасувати", null)
+                .setPositiveButton("Відкріпити", (d, w) -> detachAll())
+                .show();
+    }
+
+    private void detachAll() {
+        Share.setAll(this, new ArrayList<>());
+        if (activeMode != null) stopTransfer();
+        else refresh();
+    }
+
+    /** "3 файли · 12,4 МБ" for the active-transfer caption. Null when nothing is selected. */
+    private String selectionSummary() {
+        List<Share.Item> items = Share.items();
+        if (items.isEmpty()) return null;
+        long total = 0;
+        boolean anySize = false;
+        for (Share.Item it : items) {
+            if (it.size >= 0) {
+                total += it.size;
+                anySize = true;
+            }
+        }
+        String word;
+        int n = items.size(), m10 = n % 10, m100 = n % 100;
+        if (m10 == 1 && m100 != 11) word = "файл";
+        else if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) word = "файли";
+        else word = "файлів";
+        return anySize ? n + " " + word + " · " + human(total) : n + " " + word;
     }
 
     private static String extOf(String name) {
@@ -900,6 +1009,12 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     private void addFile() {
+        // Never leave a half-finished press-scale behind when the picker takes focus.
+        if (fab != null) {
+            fab.animate().cancel();
+            fab.setScaleX(1f);
+            fab.setScaleY(1f);
+        }
         pickFile();
     }
 
@@ -1058,6 +1173,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, PICK_FILE);
     }
 
@@ -1065,23 +1181,71 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_DISC) { beginListen(); return; }
-        if (req == PICK_FILE && res == RESULT_OK && data != null && data.getData() != null) {
-            Uri u = data.getData();
-            try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
-            catch (Exception ignored) {}
-            useUri(u);
+        if (req == PICK_FILE && res == RESULT_OK && data != null) {
+            List<Uri> uris = new ArrayList<>();
+            ClipData cd = data.getClipData();
+            if (cd != null) {
+                for (int k = 0; k < cd.getItemCount(); k++) {
+                    Uri u = cd.getItemAt(k).getUri();
+                    if (u != null) uris.add(u);
+                }
+            }
+            if (uris.isEmpty()) {
+                Uri u = data.getData();
+                if (u != null) uris.add(u);
+            }
+            if (!uris.isEmpty()) addUris(uris, true);
         }
     }
 
     private void handleIntent(Intent i) {
         if (Receiver.isP2p(i)) { Receiver.receive(this, i); return; }
-        if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
+        if (i == null) return;
+        String action = i.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            List<Uri> uris = new ArrayList<>();
             Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (u != null) useUri(u);
+            if (u != null) uris.add(u);
+            if (uris.isEmpty()) collectClipUris(i, uris);
+            if (!uris.isEmpty()) addUris(uris, false);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            List<Uri> uris = new ArrayList<>();
+            ArrayList<Uri> extra = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (extra != null) {
+                for (Uri u : extra) if (u != null) uris.add(u);
+            }
+            if (uris.isEmpty()) collectClipUris(i, uris);
+            if (!uris.isEmpty()) addUris(uris, false);
         }
     }
 
-    private void useUri(Uri u) {
+    private static void collectClipUris(Intent i, List<Uri> out) {
+        ClipData cd = i.getClipData();
+        if (cd == null) return;
+        for (int k = 0; k < cd.getItemCount(); k++) {
+            Uri u = cd.getItemAt(k).getUri();
+            if (u != null) out.add(u);
+        }
+    }
+
+    /** Resolves names/sizes/types off the UI thread; the selection itself is applied on the UI thread. */
+    private void addUris(List<Uri> uris, final boolean add) {
+        final List<Uri> src = new ArrayList<>(uris);
+        new Thread(() -> {
+            List<Share.Item> resolved = new ArrayList<>();
+            for (Uri u : src) {
+                if (u == null) continue;
+                try {
+                    getContentResolver().takePersistableUriPermission(
+                            u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {}
+                resolved.add(resolveItem(u));
+            }
+            ui.post(() -> commitItems(resolved, add));
+        }, "sm-share-pick").start();
+    }
+
+    private Share.Item resolveItem(Uri u) {
         String n = "file";
         long sz = -1;
         try (Cursor c = getContentResolver().query(u, null, null, null, null)) {
@@ -1092,10 +1256,25 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
                 if (si >= 0 && !c.isNull(si)) sz = c.getLong(si);
             }
         } catch (Exception ignored) {}
-        String m = getContentResolver().getType(u);
+        String m = null;
+        try { m = getContentResolver().getType(u); } catch (Exception ignored) {}
         if (n.toLowerCase().endsWith(".apk")) m = APK_MIME;
         if (m == null) m = "application/octet-stream";
-        Share.set(this, u, null, n, sz, m);
+        return new Share.Item(u, null, n, m, sz);
+    }
+
+    private void commitItems(List<Share.Item> resolved, boolean add) {
+        if (resolved.isEmpty()) return;
+        List<Share.Item> all = new ArrayList<>();
+        if (add) all.addAll(Share.items());
+        all.addAll(resolved);
+        boolean truncated = all.size() > Share.MAX_FILES;
+        if (truncated) all = new ArrayList<>(all.subList(0, Share.MAX_FILES));
+        Share.setAll(this, all);
+        if (truncated) {
+            Toast.makeText(this, "Можна вибрати до " + Share.MAX_FILES + " файлів. Залишено перші "
+                    + Share.MAX_FILES + ".", Toast.LENGTH_SHORT).show();
+        }
         refresh();
         setPane(0);
     }
@@ -1120,7 +1299,9 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
                     ApplicationInfo ai = apps.get(which);
                     File f = new File(ai.sourceDir);
                     String n = labels[which].replaceAll("[\\\\/:*?\"<>|]", "_") + ".apk";
-                    Share.set(this, null, f, n, f.length(), APK_MIME);
+                    List<Share.Item> one = new ArrayList<>();
+                    one.add(new Share.Item(null, f, n, APK_MIME, f.length()));
+                    Share.setAll(this, one);
                     refresh();
                     setPane(0);
                 })
@@ -1176,13 +1357,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     }
 
     @Override public void onClose() {
+        if (!settingsOpen) return;
         settingsOpen = false;
-        settings.animateClose(screenW > 0 ? screenW : root.getWidth(), () -> {
-            topBar.setVisibility(View.VISIBLE);
-            paneStack.setVisibility(View.VISIBLE);
-            tabBar.setVisibility(View.VISIBLE);
-            fab.setVisibility(activeMode == null ? View.VISIBLE : View.INVISIBLE);
-        });
+        // Reveal the main screen immediately, while the (opaque enough) overlay slides away on top
+        // of it. Waiting for the animation's end action left the user staring at an empty screen.
+        topBar.setVisibility(View.VISIBLE);
+        paneStack.setVisibility(View.VISIBLE);
+        tabBar.setVisibility(View.VISIBLE);
+        fab.setVisibility(activeMode == null ? View.VISIBLE : View.INVISIBLE);
+        settings.animateClose(screenW > 0 ? screenW : root.getWidth(), null);
     }
 
     @Override public void onThemeMode(int mode) {
@@ -1272,7 +1455,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
                 if ("recvitem".equals(v.getTag())) v.setBackground(Gfx.glass(this, palette, 16, false));
             }
         }
-        if (thumbView != null) thumbView.setBackground(Gfx.glass(this, palette, 13, true));
+        for (View tile : tileViews) tile.setBackground(Gfx.glass(this, palette, 13, true));
         ActiveMode[] modes = {activeLocal, activeDirect, activeBt};
         for (ActiveMode a : modes) {
             if (a == null) continue;

@@ -191,7 +191,7 @@ final class SettingsView extends FrameLayout {
         verRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView ver = smallTitle(ctx, "SM Share · 2.0.2-beta");
         verRow.addView(ver, new LinearLayout.LayoutParams(0, -2, 1f));
-        aboutVersionBadge = badge(ctx, "Актуальна", Color().ok, Color().withAlpha(Color().ok, 18));
+        aboutVersionBadge = badge(ctx, "Актуальна", Color().ok);
         verRow.addView(aboutVersionBadge);
         aboutCard.addView(verRow);
 
@@ -328,7 +328,7 @@ final class SettingsView extends FrameLayout {
         return v;
     }
 
-    private TextView badge(Context ctx, String text, int fg, int bg) {
+    private TextView badge(Context ctx, String text, int fg) {
         TextView t = new TextView(ctx);
         t.setText(text);
         t.setTextColor(fg);
@@ -336,10 +336,7 @@ final class SettingsView extends FrameLayout {
         t.setTypeface(Typeface.DEFAULT_BOLD);
         int px = Gfx.dp(ctx, 8), py = Gfx.dp(ctx, 4);
         t.setPadding(px, py, px, py);
-        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setCornerRadius(Gfx.dpf(ctx, 20));
-        d.setColor(bg);
-        t.setBackground(d);
+        t.setBackground(Gfx.glass(ctx, Color(), 20, false));
         t.setTag("badge");
         return t;
     }
@@ -361,10 +358,7 @@ final class SettingsView extends FrameLayout {
             TextView b = (TextView) row.getChildAt(1);
             int fg = r.granted ? Color().ok : Color().acc;
             b.setTextColor(fg);
-            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-            d.setCornerRadius(Gfx.dpf(ctx, 20));
-            d.setColor(Color().withAlpha(fg, 18));
-            b.setBackground(d);
+            b.setBackground(Gfx.glass(ctx, Color(), 20, false));
         }
     }
 
@@ -391,8 +385,8 @@ final class SettingsView extends FrameLayout {
             row.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
 
             TextView b = r.granted
-                    ? badge(ctx, "Надано", Color().ok, Color().withAlpha(Color().ok, 18))
-                    : badge(ctx, "Надати", Color().acc, Color().withAlpha(Color().acc, 18));
+                    ? badge(ctx, "Надано", Color().ok)
+                    : badge(ctx, "Надати", Color().acc);
             if (!r.granted) b.setOnClickListener(v -> cb.onPermissionTap(r.key));
             row.addView(b);
             permsContainer.addView(row);
