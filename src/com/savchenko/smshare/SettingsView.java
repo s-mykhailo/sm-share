@@ -4,9 +4,13 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
@@ -16,11 +20,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.List;
+import java.util.function.IntConsumer;
 
 /**
- * Settings overlay: theme, accent (palette + HSV picker), matrix toggle, permissions, about.
- * Slides in from the right over the whole screen; main screen content is fully hidden while open
- * (only BgView keeps animating behind it), per the approved concept.
+ * Settings overlay: theme, accent (palette + HSV picker), background effect, corners, permissions, about.
+ * Slides in from the right as its own layer (with its own background) on top of the main screen,
+ * and can be swiped away to the right.
  */
 final class SettingsView extends FrameLayout {
 
@@ -28,7 +33,9 @@ final class SettingsView extends FrameLayout {
         void onClose();
         void onThemeMode(int mode);
         void onAccent(int color);
-        void onMatrixToggle(boolean on);
+        void onEffect(int effect);
+        void onShape(); // corner style or radius changed
+        void onSlide(float progress); // 0 = closed, 1 = fully covering the main screen
         void onPermissionTap(String key);
         void onCheckUpdates(Runnable onDone);
     }
@@ -62,8 +69,17 @@ final class SettingsView extends FrameLayout {
     private final ScrollView scroll;
     private final FrameLayout.LayoutParams scrollLp;
     private HsvPickerView hsv;
-    private View matrixSwitch;
-    private boolean matrixOn = true;
+    private final TextView[] effectChips = new TextView[Effects.NAMES.length];
+    private int effect;
+    private final SegControl styleSeg;
+    private final SliderView radiusSlider;
+    private final TextView radiusValue;
+    final BgView bg;
+    private final FadeView fade;
+    private final int slop;
+    private float downX, downY, dragStartX;
+    private boolean dragging;
+    private VelocityTracker velocity;
     private final LinearLayout permsContainer = new LinearLayout(getContext());
     private final TextView aboutCheckBtn;
     private int selectedSwatch = 0;
@@ -76,7 +92,13 @@ final class SettingsView extends FrameLayout {
         this.cb = cb;
         int pad = Gfx.dp(ctx, 16);
 
-        FadeView fade = new FadeView(ctx);
+        slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+        setClickable(true); // never let touches fall through to the screen underneath
+        bg = new BgView(ctx);
+        bg.setGlassRoot(this);
+        addView(bg, new FrameLayout.LayoutParams(-1, -1));
+
+        fade = new FadeView(ctx);
         addView(fade, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Gfx.dp(ctx, 110)));
 
         topPad = pad;
@@ -112,7 +134,7 @@ final class SettingsView extends FrameLayout {
         // --- theme card ---
         LinearLayout themeCard = card(ctx);
         themeCard.addView(cardTitle(ctx, "Тема"));
-        segRow = new SegControl(ctx);
+        segRow = new SegControl(ctx, new String[]{"Авто", "Світла", "Темна"}, cb::onThemeMode);
         themeCard.addView(segRow);
         content.addView(themeCard);
 
@@ -158,27 +180,68 @@ final class SettingsView extends FrameLayout {
         accentCard.addView(hsv, hsvLp);
         content.addView(accentCard);
 
-        // --- matrix toggle card ---
-        LinearLayout matrixCard = card(ctx);
-        LinearLayout matrixRow = new LinearLayout(ctx);
-        matrixRow.setOrientation(LinearLayout.HORIZONTAL);
-        matrixRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout matrixText = new LinearLayout(ctx);
-        matrixText.setOrientation(LinearLayout.VERTICAL);
-        TextView mt = smallTitle(ctx, "Анімована матриця");
-        TextView md = desc(ctx, "Цифровий дощ поверх плям на фоні");
-        matrixText.addView(mt);
-        matrixText.addView(md);
-        matrixRow.addView(matrixText, new LinearLayout.LayoutParams(0, -2, 1f));
-        matrixSwitch = switchView(ctx, true);
-        matrixSwitch.setOnClickListener(v -> {
-            matrixOn = !matrixOn;
-            setSwitchOn(matrixSwitch, matrixOn);
-            cb.onMatrixToggle(matrixOn);
+        // --- background effect card ---
+        LinearLayout fxCard = card(ctx);
+        fxCard.addView(cardTitle(ctx, "Ефект на фоні"));
+        LinearLayout fxRow = null;
+        int fxCols = 3;
+        for (int i = 0; i < Effects.NAMES.length; i++) {
+            if (i % fxCols == 0) {
+                fxRow = new LinearLayout(ctx);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) rlp.topMargin = Gfx.dp(ctx, 8);
+                fxCard.addView(fxRow, rlp);
+            }
+            final int idx = i;
+            TextView chip = new TextView(ctx);
+            chip.setText(Effects.NAMES[i]);
+            chip.setTextSize(12.5f);
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setOnClickListener(v -> { setEffect(idx); cb.onEffect(idx); });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, Gfx.dp(ctx, 36), 1f);
+            if (i % fxCols != 0) clp.leftMargin = Gfx.dp(ctx, 8);
+            fxRow.addView(chip, clp);
+            effectChips[i] = chip;
+        }
+        // Keep the last row's chips the same width as the others.
+        for (int i = Effects.NAMES.length; i % fxCols != 0; i++) {
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, 1, 1f);
+            clp.leftMargin = Gfx.dp(ctx, 8);
+            fxRow.addView(new View(ctx), clp);
+        }
+        content.addView(fxCard);
+
+        // --- corners card ---
+        LinearLayout cornerCard = card(ctx);
+        cornerCard.addView(cardTitle(ctx, "Кути"));
+        styleSeg = new SegControl(ctx, new String[]{"Округлі", "Зрізані"}, style -> {
+            Shapes.style = style;
+            Prefs.setCornerStyle(ctx, style);
+            cb.onShape();
         });
-        matrixRow.addView(matrixSwitch, Gfx.dp(ctx, 40), Gfx.dp(ctx, 23));
-        matrixCard.addView(matrixRow);
-        content.addView(matrixCard);
+        cornerCard.addView(styleSeg);
+        LinearLayout radiusRow = new LinearLayout(ctx);
+        LinearLayout.LayoutParams rrlp = new LinearLayout.LayoutParams(-1, -2);
+        rrlp.topMargin = Gfx.dp(ctx, 12);
+        radiusRow.addView(smallTitle(ctx, "Радіус"), new LinearLayout.LayoutParams(0, -2, 1f));
+        radiusValue = new ThemedTextView(ctx, ThemedTextView.MUTE);
+        radiusValue.setTextSize(12.5f);
+        radiusRow.addView(radiusValue);
+        cornerCard.addView(radiusRow, rrlp);
+        radiusSlider = new SliderView(ctx);
+        radiusSlider.setListener(v -> {
+            // Snap to 100% so the original look is easy to get back.
+            float scale = v * Shapes.MAX_SCALE;
+            if (Math.abs(scale - 1f) < 0.08f) scale = 1f;
+            Shapes.scale = scale;
+            Prefs.setCornerScale(ctx, scale);
+            showRadius();
+            cb.onShape();
+        });
+        cornerCard.addView(radiusSlider);
+        content.addView(cornerCard);
 
         content.addView(sectionLabel(ctx, "Дозволи"));
         permsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -189,7 +252,7 @@ final class SettingsView extends FrameLayout {
         LinearLayout verRow = new LinearLayout(ctx);
         verRow.setOrientation(LinearLayout.HORIZONTAL);
         verRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView ver = smallTitle(ctx, "SM Share · 2.1.1-beta");
+        TextView ver = smallTitle(ctx, "SM Share · 2.2.0-beta");
         verRow.addView(ver, new LinearLayout.LayoutParams(0, -2, 1f));
         aboutVersionBadge = badge(ctx, "Актуальна", Color().ok);
         verRow.addView(aboutVersionBadge);
@@ -246,6 +309,10 @@ final class SettingsView extends FrameLayout {
         checkLp.topMargin = Gfx.dp(ctx, 10);
         aboutCard.addView(aboutCheckBtn, checkLp);
         content.addView(aboutCard);
+
+        styleSeg.setSelected(Shapes.style, false);
+        radiusSlider.setValue(Shapes.scale / Shapes.MAX_SCALE);
+        showRadius();
 
         setTranslationX(9999);
         setVisibility(View.GONE);
@@ -420,7 +487,36 @@ final class SettingsView extends FrameLayout {
         refreshSwatchSelection();
     }
 
-    void setMatrixOn(boolean on) { matrixOn = on; setSwitchOn(matrixSwitch, on); }
+    void setEffect(int e) {
+        effect = e;
+        bg.setEffect(e);
+        tintChips(Color());
+    }
+
+    private void tintChips(Palette p) {
+        for (int i = 0; i < effectChips.length; i++) {
+            boolean on = i == effect;
+            effectChips[i].setTextColor(on ? p.onAcc : p.fg);
+            effectChips[i].setBackground(on ? Shapes.fill(getContext(), p.acc, 12)
+                    : Gfx.glass(getContext(), p, 12, false));
+        }
+    }
+
+    private void showRadius() { radiusValue.setText(Math.round(Shapes.scale * 100) + "%"); }
+
+    /** Redraws every shaped element after the corner settings changed. */
+    void refreshShapes() {
+        invalidateTree(this);
+        bg.refreshShapes();
+    }
+
+    private static void invalidateTree(View v) {
+        v.invalidate();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) invalidateTree(g.getChildAt(i));
+        }
+    }
 
     private void refreshSwatchSelection() {
         for (int i = 0; i < swatchViews.length; i++) {
@@ -428,25 +524,110 @@ final class SettingsView extends FrameLayout {
             android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
             d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             d.setColor(SWATCHES[i]);
-            if (i == selectedSwatch) d.setStroke(Gfx.dp(getContext(), 2), Color().fg);
+            if (i == selectedSwatch) d.setStroke(Gfx.dp(getContext(), 3), Color().fg);
+            else d.setStroke(Gfx.dp(getContext(), 1), Color().withAlpha(Color().fg, 30));
             v.setBackground(d);
         }
     }
 
+    private static final PathInterpolator EASE = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
+
     void open(Palette p, int screenWidth) {
         applyPalette(p);
+        scroll.scrollTo(0, 0);
         setVisibility(View.VISIBLE);
         setTranslationX(screenWidth);
-        animate().translationX(0).setDuration(340).setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f)).start();
+        bg.start();
+        slideTo(0, 340, null);
     }
 
-    void closeNow() {
-        setVisibility(View.GONE);
+    void animateClose(int screenWidth) {
+        float left = screenWidth > 0 ? 1f - getTranslationX() / screenWidth : 1f;
+        slideTo(screenWidth, Math.max(120, Math.round(320 * left)), () -> {
+            setVisibility(View.GONE);
+            bg.stop();
+        });
     }
 
-    void animateClose(int screenWidth, Runnable onEnd) {
-        animate().translationX(screenWidth).setDuration(340).setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f))
-                .withEndAction(() -> { setVisibility(View.GONE); if (onEnd != null) onEnd.run(); }).start();
+    private void slideTo(float x, int duration, Runnable onEnd) {
+        animate().cancel();
+        animate().translationX(x).setDuration(duration).setInterpolator(EASE)
+                .setUpdateListener(a -> reportSlide())
+                .withEndAction(() -> { reportSlide(); if (onEnd != null) onEnd.run(); })
+                .start();
+    }
+
+    private void reportSlide() {
+        int w = ((View) getParent()).getWidth();
+        if (w > 0) cb.onSlide(Math.max(0f, Math.min(1f, 1f - getTranslationX() / w)));
+    }
+
+    // ---------- swipe right to go back ----------
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = e.getRawX(); downY = e.getRawY();
+                dragging = false;
+                track(e, true);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                track(e, false);
+                startDragIfHorizontal(e);
+                break;
+            default:
+                break;
+        }
+        return dragging;
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE:
+                track(e, false);
+                if (!dragging) startDragIfHorizontal(e);
+                if (dragging) {
+                    setTranslationX(Math.max(0f, e.getRawX() - dragStartX));
+                    reportSlide();
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (dragging) {
+                    track(e, false);
+                    velocity.computeCurrentVelocity(1000);
+                    float vx = velocity.getXVelocity();
+                    float fling = Gfx.dpf(getContext(), 600);
+                    boolean close = e.getActionMasked() == MotionEvent.ACTION_UP
+                            && (vx > fling || (vx > -fling && getTranslationX() > getWidth() * 0.35f));
+                    dragging = false;
+                    if (close) cb.onClose(); else slideTo(0, 220, null);
+                }
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    private void startDragIfHorizontal(MotionEvent e) {
+        float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+        if (dx > slop && dx > Math.abs(dy) * 1.3f) {
+            dragging = true;
+            animate().cancel();
+            dragStartX = e.getRawX() - getTranslationX();
+            getParent().requestDisallowInterceptTouchEvent(true);
+        }
+    }
+
+    /** Velocity in screen coordinates: this view moves together with the finger. */
+    private void track(MotionEvent e, boolean reset) {
+        if (velocity == null) velocity = VelocityTracker.obtain();
+        if (reset) velocity.clear();
+        MotionEvent copy = MotionEvent.obtain(e);
+        copy.setLocation(e.getRawX(), e.getRawY());
+        velocity.addMovement(copy);
+        copy.recycle();
     }
 
     /**
@@ -466,10 +647,13 @@ final class SettingsView extends FrameLayout {
     void applyPalette(Palette p) {
         this.palette = p;
         Context ctx = getContext();
-        ((FadeView) getChildAt(0)).setPalette(p);
+        bg.setPalette(p);
+        fade.setPalette(p);
         Themed.applyTree(topBar, p);
         Themed.applyTree(content, p);
         segRow.applyPalette(p);
+        styleSeg.applyPalette(p);
+        tintChips(p);
         tintCards(content, p);
         hsv.invalidate();
         refreshSwatchSelection();
@@ -494,22 +678,26 @@ final class SettingsView extends FrameLayout {
     // ---------- animated theme segmented control ----------
 
     private final class SegControl extends FrameLayout implements Themed {
-        private final TextView[] items = new TextView[3];
+        private final TextView[] items;
+        private final int n;
         private final View indicator = new View(getContext());
         private final ArgbEvaluator argb = new ArgbEvaluator();
-        private final int[] fromColors = new int[3];
-        private final int[] toColors = new int[3];
+        private final int[] fromColors;
+        private final int[] toColors;
         private int sel = 0;
         private float frac = 0f;
         private ValueAnimator anim;
 
-        SegControl(Context ctx) {
+        SegControl(Context ctx, String[] labels, IntConsumer onPick) {
             super(ctx);
+            n = labels.length;
+            items = new TextView[n];
+            fromColors = new int[n];
+            toColors = new int[n];
             int pad = Gfx.dp(ctx, 3);
             setPadding(pad, pad, pad, pad);
             addView(indicator, new FrameLayout.LayoutParams(0, 0));
-            String[] labels = {"Авто", "Світла", "Темна"};
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < n; i++) {
                 final int mode = i;
                 TextView seg = new TextView(ctx);
                 seg.setText(labels[i]);
@@ -517,7 +705,7 @@ final class SettingsView extends FrameLayout {
                 seg.setTextSize(12.5f);
                 seg.setTypeface(Typeface.DEFAULT_BOLD);
                 seg.setPadding(0, Gfx.dp(ctx, 7), 0, Gfx.dp(ctx, 7));
-                seg.setOnClickListener(v -> { setSelected(mode, true); cb.onThemeMode(mode); });
+                seg.setOnClickListener(v -> { setSelected(mode, true); onPick.accept(mode); });
                 addView(seg, new FrameLayout.LayoutParams(0, 0));
                 items[i] = seg;
             }
@@ -527,7 +715,7 @@ final class SettingsView extends FrameLayout {
             int ws = MeasureSpec.getSize(wSpec);
             int padL = getPaddingLeft(), padR = getPaddingRight();
             int padT = getPaddingTop(), padB = getPaddingBottom();
-            int cw = Math.max(0, (ws - padL - padR) / 3);
+            int cw = Math.max(0, (ws - padL - padR) / n);
             int maxH = 0;
             int childW = MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY);
             int childH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
@@ -542,27 +730,27 @@ final class SettingsView extends FrameLayout {
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             int padL = getPaddingLeft(), padT = getPaddingTop();
-            int cw = Math.max(0, (r - l - padL - getPaddingRight()) / 3);
+            int cw = Math.max(0, (r - l - padL - getPaddingRight()) / n);
             int h = b - t - padT - getPaddingBottom();
             int ix = padL + Math.round(frac * cw);
             indicator.layout(ix, padT, ix + cw, padT + h);
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < n; i++) {
                 items[i].layout(padL + i * cw, padT, padL + (i + 1) * cw, padT + h);
             }
         }
 
         void setSelected(int mode, boolean animate) {
-            mode = Math.max(0, Math.min(2, mode));
+            mode = Math.max(0, Math.min(n - 1, mode));
             sel = mode;
             float target = mode;
             if (anim != null) { anim.cancel(); anim = null; }
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < n; i++) {
                 fromColors[i] = items[i].getCurrentTextColor();
-                toColors[i] = i == mode ? Color().fg : Color().fgMute;
+                toColors[i] = i == mode ? Color().onAcc : Color().fgDim;
             }
             if (!animate || getWidth() == 0) {
                 frac = target;
-                for (int i = 0; i < 3; i++) items[i].setTextColor(toColors[i]);
+                for (int i = 0; i < n; i++) items[i].setTextColor(toColors[i]);
                 requestLayout();
                 return;
             }
@@ -574,7 +762,7 @@ final class SettingsView extends FrameLayout {
             anim.addUpdateListener(a -> {
                 frac = (float) a.getAnimatedValue();
                 float tt = span < 0.001f ? 1f : Math.min(1f, Math.abs(frac - start) / span);
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < n; i++) {
                     items[i].setTextColor((Integer) argb.evaluate(tt, fromColors[i], toColors[i]));
                 }
                 requestLayout();
@@ -584,8 +772,8 @@ final class SettingsView extends FrameLayout {
 
         @Override public void applyPalette(Palette p) {
             setBackground(Gfx.glass(getContext(), p, 12, false));
-            indicator.setBackground(Gfx.glass(getContext(), p, 9, false));
-            for (int i = 0; i < 3; i++) items[i].setTextColor(i == sel ? p.fg : p.fgMute);
+            indicator.setBackground(Shapes.fill(getContext(), p.acc, 9));
+            for (int i = 0; i < n; i++) items[i].setTextColor(i == sel ? p.onAcc : p.fgDim);
             invalidate();
         }
     }
@@ -595,6 +783,8 @@ final class SettingsView extends FrameLayout {
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF trackRect = new RectF();
+        private final RectF knobRect = new RectF();
+        private final Path path = new Path();
         private boolean on = true;
         private float pos = 1f;
         private ValueAnimator anim;
@@ -602,7 +792,6 @@ final class SettingsView extends FrameLayout {
 
         SwitchDot(Context ctx) {
             super(ctx);
-            knobPaint.setColor(0xFFFFFFFF);
         }
 
         void setOn(boolean v, boolean animate) {
@@ -632,12 +821,14 @@ final class SettingsView extends FrameLayout {
             if (pos > 0.02f) {
                 trackPaint.setColor(pal.acc);
                 trackPaint.setAlpha(Math.round(255 * pos));
-                c.drawRoundRect(trackRect, h / 2f, h / 2f, trackPaint);
+                Shapes.draw(c, path, trackRect, Shapes.pill(trackRect), trackPaint);
             }
             float inset = Gfx.dpf(getContext(), 2.5f);
             float r = h / 2f - inset;
             float cx = r + inset + (w - 2f * (r + inset)) * pos;
-            c.drawCircle(cx, h / 2f, r, knobPaint);
+            knobPaint.setColor(Palette.lerpColor(pal.light ? 0xFF6E6A80 : 0xFFD5D3E0, pal.onAcc, pos));
+            knobRect.set(cx - r, h / 2f - r, cx + r, h / 2f + r);
+            Shapes.draw(c, path, knobRect, Shapes.pill(knobRect), knobPaint);
         }
     }
 }

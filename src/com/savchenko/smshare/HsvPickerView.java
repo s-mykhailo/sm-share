@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.MotionEvent;
@@ -34,6 +35,8 @@ final class HsvPickerView extends View {
     private final RectF svRect = new RectF();
     private final RectF hueRect = new RectF();
     private final float[] hsv = new float[3];
+    private final Path path = new Path();
+    private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private LinearGradient satShader, hueShader;
     private int shaderW = -1;
     private float shaderHue = -1f;
@@ -49,10 +52,12 @@ final class HsvPickerView extends View {
 
         valPaint.setShader(new LinearGradient(0, 0, 0, svHeight, Color.TRANSPARENT, Color.BLACK,
                 Shader.TileMode.CLAMP));
-        thumbRing.setColor(0x73000000);
+        outline.setStyle(Paint.Style.STROKE);
+        outline.setStrokeWidth(Gfx.dpf(ctx, 1));
+        outline.setColor(0x66808080);
+        thumbRing.setColor(0x99000000);
         thumbRing.setStyle(Paint.Style.STROKE);
         thumbRing.setStrokeWidth(Gfx.dpf(ctx, 1));
-        thumbFill.setColor(Color.WHITE);
         thumbBorder.setColor(Color.WHITE);
         thumbBorder.setStyle(Paint.Style.STROKE);
         thumbBorder.setStrokeWidth(Gfx.dpf(ctx, 2));
@@ -101,30 +106,32 @@ final class HsvPickerView extends View {
         if (w != shaderW || curH != shaderHue) rebuildShaders();
 
         svRect.set(0, 0, w, svHeight);
-        c.drawRoundRect(svRect, corner, corner, satPaint);
-        c.drawRoundRect(svRect, corner, corner, valPaint);
-
-        float thumbX = curS * w, thumbY = (1 - curV) * svHeight;
-        drawThumb(c, thumbX, thumbY, thumbR);
+        float rad = Shapes.radius(corner, svRect);
+        Shapes.draw(c, path, svRect, rad, satPaint);
+        Shapes.draw(c, path, svRect, rad, valPaint);
+        Shapes.draw(c, path, svRect, rad, outline);
 
         float hueTop = svHeight + gap;
         hueRect.set(0, hueTop, w, hueTop + hueHeight);
-        c.drawRoundRect(hueRect, hueHeight / 2f, hueHeight / 2f, huePaint);
+        Shapes.draw(c, path, hueRect, Shapes.pill(hueRect), huePaint);
+        Shapes.draw(c, path, hueRect, Shapes.pill(hueRect), outline);
 
+        thumbFill.setColor(getColor());
+        drawThumb(c, curS * w, (1 - curV) * svHeight, thumbR);
         drawThumb(c, curH * w, hueTop + hueHeight / 2f, hueThumbR);
     }
 
     private void drawThumb(Canvas c, float x, float y, float r) {
-        float one = Gfx.dpf(getContext(), 1);
-        c.drawCircle(x, y, r + one, thumbRing);
         c.drawCircle(x, y, r, thumbFill);
         c.drawCircle(x, y, r, thumbBorder);
+        c.drawCircle(x, y, r + Gfx.dpf(getContext(), 1.5f), thumbRing);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         float x = e.getX(), y = e.getY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                getParent().requestDisallowInterceptTouchEvent(true);
                 if (y <= svHeight + gap / 2f) draggingSv = true; else draggingHue = true;
                 updateFrom(x, y);
                 break;

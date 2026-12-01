@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.0-beta — 2026-12-01
+
+Test build.
+
+- Background effects: matrix, bubbles, snow, leaves, rain, fireflies or off.
+- Corner settings: rounded or cut, radius from sharp to very round.
+- Settings slide over the main screen; swipe right to go back.
+- Accent colors are adjusted for contrast, so white or black stay visible on
+  switches, buttons and text.
+- Fix: dark corners on panels in the light theme.
+- Fix: dragging in the color picker no longer scrolls the page.
+
 ## 2.1.1-beta — 2026-11-30
 
 Test build.

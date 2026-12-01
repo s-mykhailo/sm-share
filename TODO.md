@@ -98,3 +98,10 @@ Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) w
 - Checked on emulator pixel8test (dark theme): main screen, 9 files, grid scroll, settings.
 - Not checked: smoothness on a real phone (priority, background is heavier), animations, light theme, Receive pane, 30 files, real transfer.
 - Next: owner tests on the phone.
+
+## 2.2.0-beta (2026-12-01), pre-release, branch pulse-2.2
+- Done: background effects (Effects.java), corner style/radius (Shapes.java, SliderView.java), settings as a separate layer with swipe back, accent contrast, light-theme corner fix (outer shadow removed), color picker keeps scroll.
+- Checked on emulator pixel8test: settings, swipe back, picker drag, white accent, effects, round/cut/sharp corners, light and dark.
+- Not checked: smoothness on a real phone (two animated backgrounds during the settings slide), file tiles and active-transfer screens with the new corners, real transfer.
+- Next: owner tests on the phone, then merge pulse-2.2 into main.
+

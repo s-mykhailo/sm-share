@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -77,10 +76,7 @@ class GlassIconView extends View implements Themed {
         if (style == CIRCLE) {
             setBackground(Gfx.glassCircle(ctx, p));
         } else if (style == CHIP) {
-            GradientDrawable d = new GradientDrawable();
-            d.setCornerRadius(Gfx.dpf(ctx, 9));
-            d.setColor(p.accAlpha(20));
-            setBackground(d);
+            setBackground(Shapes.fill(ctx, p.accAlpha(20), 9));
         } else {
             setBackground(null);
         }
@@ -101,6 +97,8 @@ class FabView extends View implements Themed {
     private final Drawable plus;
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int plusPadDp;
+    private final android.graphics.RectF ringRect = new android.graphics.RectF();
+    private final android.graphics.Path ringPath = new android.graphics.Path();
     private Palette palette;
 
     FabView(Context ctx, int plusPadDp) {
@@ -129,7 +127,8 @@ class FabView extends View implements Themed {
         plus.draw(c);
         if (palette != null) {
             float inset = Gfx.dpf(getContext(), 0.8f);
-            c.drawCircle(w / 2f, h / 2f, Math.min(w, h) / 2f - inset, ring);
+            ringRect.set(inset, inset, w - inset, h - inset);
+            Shapes.draw(c, ringPath, ringRect, Shapes.pill(ringRect), ring);
         }
     }
 }

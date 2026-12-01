@@ -7,7 +7,9 @@ import android.graphics.Color;
  * One accent color drives every derived tint via {@link #mix}, matching CSS color-mix(in srgb, ...).
  */
 final class Palette {
-    final int acc;
+    final int acc;    // accent adjusted to stay readable on this theme
+    final int rawAcc; // exactly what the user picked
+    final int onAcc;  // knob / text color on top of acc
     final boolean light;
 
     final int bg, fg, fgDim, fgMute;
@@ -17,22 +19,47 @@ final class Palette {
     final int fadeFrom, fadeMid1, fadeMid2; // fade-top gradient stops (alpha baked in), transparent end implicit
     final int screenBg; // --bg tinted 15% toward accent, like .screen{background}
 
-    private Palette(int acc, boolean light) {
-        this(acc, light, build(acc, light));
+    private Palette(int raw, boolean light) {
+        this(raw, readable(raw, light), light, build(light));
     }
 
-    private Palette(int acc, boolean light, int[] c) {
+    private Palette(int raw, int acc, boolean light, int[] c) {
+        this.rawAcc = raw;
         this.acc = acc;
+        this.onAcc = luminance(acc) > 0.3 ? 0xFF14121C : Color.WHITE;
         this.light = light;
         bg = c[0]; fg = c[1]; fgDim = c[2]; fgMute = c[3];
         panelBg = c[4]; panelBd = c[5]; panelBgStrong = c[6];
         panelHi = c[7]; panelShadow = c[8];
         ok = c[9]; warn = c[10]; bad = c[11];
         fadeFrom = c[12]; fadeMid1 = c[13]; fadeMid2 = c[14];
-        screenBg = mix(bg, acc, 85);
+        screenBg = mix(bg, raw, 85);
     }
 
-    private static int[] build(int acc, boolean light) {
+    /** Pushes the picked color away from the theme background until it reaches 3:1 contrast. */
+    private static int readable(int color, boolean light) {
+        int bg = light ? 0xFFECEAF6 : 0xFF0A0912;
+        int towards = light ? 0xFF000000 : 0xFFFFFFFF;
+        int out = color;
+        for (int pct = 96; pct >= 0 && contrast(out, bg) < 3.0; pct -= 4) out = mix(color, towards, pct);
+        return out;
+    }
+
+    private static double luminance(int c) {
+        return 0.2126 * linear((c >> 16) & 0xFF) + 0.7152 * linear((c >> 8) & 0xFF) + 0.0722 * linear(c & 0xFF);
+    }
+
+    private static double linear(int v) {
+        double s = v / 255.0;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    }
+
+    private static double contrast(int a, int b) {
+        double x = luminance(a), y = luminance(b);
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    }
+
+    private static int[] build(boolean light) {
         int bg, fg, fgDim, fgMute, panelBg, panelBd, panelBgStrong, panelHi, panelShadow,
                 ok, warn, bad, fadeFrom, fadeMid1, fadeMid2;
         if (light) {
@@ -74,7 +101,7 @@ final class Palette {
         int[] bc = {b.bg, b.fg, b.fgDim, b.fgMute, b.panelBg, b.panelBd, b.panelBgStrong,
                 b.panelHi, b.panelShadow, b.ok, b.warn, b.bad, b.fadeFrom, b.fadeMid1, b.fadeMid2};
         for (int i = 0; i < c.length; i++) c[i] = lerpColor(ac[i], bc[i], t);
-        return new Palette(acc, t < 0.5f ? a.light : b.light, c);
+        return new Palette(lerpColor(a.rawAcc, b.rawAcc, t), acc, t < 0.5f ? a.light : b.light, c);
     }
 
     static int lerpColor(int a, int b, float t) {

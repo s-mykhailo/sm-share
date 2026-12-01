@@ -60,13 +60,14 @@ final class BgView extends View {
     private static final class GlassRegion {
         final RectF rect = new RectF();
         float radius;
-        boolean oval;
     }
 
     private final List<Blob> blobs = new ArrayList<>();
     private final TimeInterpolator ease = new AccelerateDecelerateInterpolator();
     private Palette palette;
-    private boolean matrixOn = true;
+    private int effect = Effects.MATRIX;
+    private final Effects effects;
+    private View glassRoot;
     private float parallax;
 
     private float[] cols;
@@ -95,10 +96,7 @@ final class BgView extends View {
     private final int[] bgLoc = new int[2];
     private final int[] viewLoc = new int[2];
     private final int[] rootLoc = new int[2];
-    private final float[] cornerRadii = new float[8];
     private final RectF fullLocal = new RectF();
-    private final Path tmpClipPath = new Path();
-    private final Path viewportPath = new Path();
     private ViewTreeObserver.OnScrollChangedListener scrollListener;
     private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
     private boolean listenersAttached;
@@ -121,6 +119,7 @@ final class BgView extends View {
     public BgView(Context ctx) { this(ctx, null); }
     public BgView(Context ctx, AttributeSet a) {
         super(ctx, a);
+        effects = new Effects(ctx);
         matrixPaint.setTextAlign(Paint.Align.CENTER);
         matrixPaint.setTypeface(android.graphics.Typeface.MONOSPACE);
 
@@ -135,7 +134,7 @@ final class BgView extends View {
     void setPalette(Palette p) {
         this.palette = p;
         matrixPaint.setColor(p.acc);
-        int rgb = p.acc & 0x00FFFFFF;
+        int rgb = p.rawAcc & 0x00FFFFFF;
         for (int i = 0; i < blobs.size(); i++) {
             Blob b = blobs.get(i);
             int col = (Math.round(b.alphaPct / 100f * 255f) << 24) | rgb;
@@ -144,11 +143,19 @@ final class BgView extends View {
         invalidate();
     }
 
-    void setMatrixOn(boolean on) {
-        matrixOn = on;
-        if (on) { structureDirty = true; positionDirty = true; }
+    void setEffect(int e) {
+        effect = e;
+        structureDirty = true;
+        positionDirty = true;
+        effects.set(e, getWidth(), getHeight());
         invalidate();
     }
+
+    /** Subtree whose glass panels the effect is clipped around. */
+    void setGlassRoot(View v) { glassRoot = v; }
+
+    /** Panel shapes changed (corner settings). */
+    void refreshShapes() { positionDirty = true; invalidate(); }
 
     /** Horizontal parallax of the internal art only; the screen fill stays put, so no edge gap. */
     void setParallax(float px) {
@@ -185,7 +192,8 @@ final class BgView extends View {
             float raw = ph <= 1f ? ph : 2f - ph;
             b.t = ease.getInterpolation(raw);
         }
-        if (!matrixOn || glyphs == null) return;
+        effects.advance(dt);
+        if (effect != Effects.MATRIX || glyphs == null) return;
         int rows = glyphs.length == 0 ? 0 : glyphs[0].length;
         for (int i = 0; i < cols.length; i++) {
             // reference speed: speeds[i] * 0.12 rows per 60Hz frame => 7.2 rows per second
@@ -197,6 +205,7 @@ final class BgView extends View {
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         setupMatrix();
+        effects.set(effect, w, h);
         if (w > 0) buildBlobMasks(w);
         structureDirty = true;
         positionDirty = true;
@@ -244,8 +253,8 @@ final class BgView extends View {
 
     private void collectGlassViews() {
         glassViews.clear();
-        View root = getRootView();
-        if (root != null) collectGlass(root, 1f);
+        View scope = glassRoot != null ? glassRoot : getRootView();
+        if (scope != null) collectGlass(scope, 1f);
     }
 
     private void collectGlass(View v, float parentAlpha) {
@@ -293,37 +302,16 @@ final class BgView extends View {
             GlassRegion r = regionAt(out);
             r.rect.set(visRect.left - bgLoc[0], visRect.top - bgLoc[1],
                     visRect.right - bgLoc[0], visRect.bottom - bgLoc[1]);
-            r.radius = gd.cornerRadiusPx();
-            r.oval = gd.isOvalShape();
-            boolean clipped = visRect.left > fullRect.left || visRect.top > fullRect.top
-                    || visRect.right < fullRect.right || visRect.bottom < fullRect.bottom;
-            float rad = Math.min(r.radius,
-                    Math.min(r.rect.width(), r.rect.height()) * 0.5f);
-            if (r.oval && clipped) {
-                fullLocal.set(fullRect.left - bgLoc[0], fullRect.top - bgLoc[1],
-                        fullRect.right - bgLoc[0], fullRect.bottom - bgLoc[1]);
-                tmpClipPath.reset();
-                tmpClipPath.addOval(fullLocal, Path.Direction.CW);
-                viewportPath.reset();
-                viewportPath.addRect(r.rect, Path.Direction.CW);
-                tmpClipPath.op(viewportPath, Path.Op.INTERSECT);
-                glassClip.addPath(tmpClipPath);
-            } else if (r.oval) {
-                glassClip.addOval(r.rect, Path.Direction.CW);
-            } else if (clipped) {
-                // Square off the corners that the viewport cut, keep the real rounded ones.
-                boolean leftCut = visRect.left > fullRect.left;
-                boolean topCut = visRect.top > fullRect.top;
-                boolean rightCut = visRect.right < fullRect.right;
-                boolean bottomCut = visRect.bottom < fullRect.bottom;
-                cornerRadii[0] = cornerRadii[1] = (leftCut || topCut) ? 0f : rad;
-                cornerRadii[2] = cornerRadii[3] = (rightCut || topCut) ? 0f : rad;
-                cornerRadii[4] = cornerRadii[5] = (rightCut || bottomCut) ? 0f : rad;
-                cornerRadii[6] = cornerRadii[7] = (leftCut || bottomCut) ? 0f : rad;
-                glassClip.addRoundRect(r.rect, cornerRadii, Path.Direction.CW);
-            } else {
-                glassClip.addRoundRect(r.rect, rad, rad, Path.Direction.CW);
-            }
+            fullLocal.set(fullRect.left - bgLoc[0], fullRect.top - bgLoc[1],
+                    fullRect.right - bgLoc[0], fullRect.bottom - bgLoc[1]);
+            r.radius = gd.corner(fullLocal);
+            boolean leftCut = visRect.left > fullRect.left, topCut = visRect.top > fullRect.top;
+            boolean rightCut = visRect.right < fullRect.right, bottomCut = visRect.bottom < fullRect.bottom;
+            // Square off the corners that the viewport cut, keep the real ones.
+            int square = (leftCut || topCut ? 1 : 0) | (rightCut || topCut ? 2 : 0)
+                    | (rightCut || bottomCut ? 4 : 0) | (leftCut || bottomCut ? 8 : 0);
+            float rad = Math.min(r.radius, Math.min(r.rect.width(), r.rect.height()) * 0.5f);
+            Shapes.add(glassClip, r.rect, rad, square);
             out++;
         }
         glassCount = out;
@@ -437,7 +425,7 @@ final class BgView extends View {
         }
         c.restoreToCount(save);
 
-        if (matrixOn && glyphs != null) {
+        if (effect != Effects.OFF && glyphs != null) {
             frameNo++;
             attachListeners();
             // Re-collect on every layout change (runtime-added trees, e.g. the file grid after
@@ -450,7 +438,14 @@ final class BgView extends View {
             // Safety refresh also catches translation animations (settings slide, overlays)
             // that do not fire scroll/layout callbacks.
             if (positionDirty || frameNo % 4 == 0) { refreshGlassRegions(); positionDirty = false; }
-            drawMatrix(c, w, h);
+            if (effect == Effects.MATRIX) {
+                drawMatrix(c, w, h);
+            } else {
+                int layer = c.save();
+                if (glassCount > 0) c.clipOutPath(glassClip);
+                effects.draw(c, palette);
+                c.restoreToCount(layer);
+            }
         }
     }
 

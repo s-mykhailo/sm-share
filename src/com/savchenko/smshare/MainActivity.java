@@ -90,6 +90,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     // views
     private BgView bg;
+    private FrameLayout mainLayer;
+    private View scrim;
     private FadeView fade;
     private FrameLayout root, activeOverlayHost;
     private LinearLayout modesList, homePane, recvPane, topBar, tabBar;
@@ -124,6 +126,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         nfc = NfcAdapter.getDefaultAdapter(this);
+        Shapes.load(this);
         palette = Palette.of(Prefs.accent(this), resolveLight());
         buildUi();
         applySystemBars();
@@ -144,7 +147,8 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             if (nfc != null) CardEmulation.getInstance(nfc)
                     .setPreferredService(this, new ComponentName(this, NdefHceService.class));
         } catch (Exception ignored) {}
-        bg.start();
+        if (mainLayer.getVisibility() == View.VISIBLE) bg.start();
+        if (settingsOpen) settings.bg.start();
         refresh();
         refreshPermissionRows();
         // A press animation can be cut short when the file picker opens; never leave the FAB
@@ -163,6 +167,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             if (nfc != null) CardEmulation.getInstance(nfc).unsetPreferredService(this);
         } catch (Exception ignored) {}
         bg.stop();
+        settings.bg.stop();
     }
 
     @Override
@@ -194,13 +199,16 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
         bg = new BgView(this);
         bg.setPalette(palette);
-        bg.setMatrixOn(Prefs.matrixOn(this));
-        root.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg.setEffect(Prefs.effect(this));
+        mainLayer = new FrameLayout(this);
+        root.addView(mainLayer, new FrameLayout.LayoutParams(-1, -1));
+        mainLayer.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         FrameLayout content = new FrameLayout(this);
         // The FAB straddles the tab bar; never let the parent clip its ring/icon.
         content.setClipChildren(false);
-        root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg.setGlassRoot(content);
+        mainLayer.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         paneStack = buildPaneStack();
         content.addView(paneStack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -233,7 +241,13 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
                 "Обери пристрій зі списку спарених або поруч — передача почнеться одразу після підтвердження на ньому.");
 
         settings = new SettingsView(this, this);
-        content.addView(settings, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scrim = new View(this);
+        scrim.setBackgroundColor(Color.BLACK);
+        scrim.setAlpha(0f);
+        scrim.setVisibility(View.GONE);
+        root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+        settings.bg.setEffect(Prefs.effect(this));
+        root.addView(settings, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -1562,17 +1576,23 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
 
     private void openSettings() {
         settings.setThemeMode(Prefs.themeMode(this));
-        settings.setAccent(palette.acc);
-        settings.setMatrixOn(Prefs.matrixOn(this));
+        settings.setAccent(Prefs.accent(this));
+        settings.setEffect(Prefs.effect(this));
         refreshPermissionRows();
-        topBar.setVisibility(View.INVISIBLE);
-        paneStack.setVisibility(View.INVISIBLE);
-        tabBar.setVisibility(View.INVISIBLE);
-        fab.setVisibility(View.INVISIBLE);
         settingsOpen = true;
-        // Keep the overlay above the elevated FAB while it slides away over the revealed screen.
-        settings.setElevation(dp(12));
         settings.open(palette, screenW > 0 ? screenW : root.getWidth());
+    }
+
+    /** The main screen stays put under the settings layer, drifting a little and dimming. */
+    @Override public void onSlide(float progress) {
+        boolean covered = progress >= 1f;
+        if (covered != (mainLayer.getVisibility() != View.VISIBLE)) {
+            mainLayer.setVisibility(covered ? View.INVISIBLE : View.VISIBLE);
+            if (covered) bg.stop(); else bg.start();
+        }
+        mainLayer.setTranslationX(-mainLayer.getWidth() * 0.25f * progress);
+        scrim.setAlpha(0.35f * progress);
+        scrim.setVisibility(progress > 0f && !covered ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -1611,14 +1631,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
     @Override public void onClose() {
         if (!settingsOpen) return;
         settingsOpen = false;
-        // Reveal the main screen immediately, while the (opaque enough) overlay slides away on top
-        // of it. Waiting for the animation's end action left the user staring at an empty screen.
-        topBar.setVisibility(View.VISIBLE);
-        paneStack.setVisibility(View.VISIBLE);
-        tabBar.setVisibility(View.VISIBLE);
-        fab.setVisibility(activeMode == null ? View.VISIBLE : View.INVISIBLE);
-        settings.animateClose(screenW > 0 ? screenW : root.getWidth(),
-                () -> settings.setElevation(0f));
+        settings.animateClose(screenW > 0 ? screenW : root.getWidth());
     }
 
     @Override public void onThemeMode(int mode) {
@@ -1631,9 +1644,15 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
         animatePaletteTo(Palette.of(color, resolveLight()));
     }
 
-    @Override public void onMatrixToggle(boolean on) {
-        Prefs.setMatrixOn(this, on);
-        bg.setMatrixOn(on);
+    @Override public void onEffect(int effect) {
+        Prefs.setEffect(this, effect);
+        bg.setEffect(effect);
+    }
+
+    @Override public void onShape() {
+        applyPaletteToAll();
+        bg.refreshShapes();
+        settings.refreshShapes();
     }
 
     @Override public void onPermissionTap(String key) {
@@ -1672,7 +1691,7 @@ public class MainActivity extends Activity implements SettingsView.Callbacks {
             paletteAnim = null;
         }
         final Palette from = palette;
-        if (from.acc == target.acc && from.light == target.light) {
+        if (from.rawAcc == target.rawAcc && from.light == target.light) {
             palette = target;
             applyPaletteToAll();
             return;
