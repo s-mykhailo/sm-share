@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.1-beta — 2026-12-01
+
+Test build.
+
+- Dark theme: white text and knobs on accent colors; dark only on an almost
+  white accent.
+- Removed the black rings from color circles, picker thumbs and the slider knob.
+
 ## 2.2.0-beta — 2026-12-01
 
 Test build.

@@ -31,7 +31,6 @@ final class HsvPickerView extends View {
     private final Paint huePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbRing = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint thumbBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF svRect = new RectF();
     private final RectF hueRect = new RectF();
     private final float[] hsv = new float[3];
@@ -55,12 +54,10 @@ final class HsvPickerView extends View {
         outline.setStyle(Paint.Style.STROKE);
         outline.setStrokeWidth(Gfx.dpf(ctx, 1));
         outline.setColor(0x66808080);
-        thumbRing.setColor(0x99000000);
+        thumbRing.setColor(0x66808080);
+        thumbFill.setColor(Color.WHITE);
         thumbRing.setStyle(Paint.Style.STROKE);
         thumbRing.setStrokeWidth(Gfx.dpf(ctx, 1));
-        thumbBorder.setColor(Color.WHITE);
-        thumbBorder.setStyle(Paint.Style.STROKE);
-        thumbBorder.setStrokeWidth(Gfx.dpf(ctx, 2));
     }
 
     void setListener(Listener l) { listener = l; }
@@ -116,15 +113,14 @@ final class HsvPickerView extends View {
         Shapes.draw(c, path, hueRect, Shapes.pill(hueRect), huePaint);
         Shapes.draw(c, path, hueRect, Shapes.pill(hueRect), outline);
 
-        thumbFill.setColor(getColor());
-        drawThumb(c, curS * w, (1 - curV) * svHeight, thumbR);
-        drawThumb(c, curH * w, hueTop + hueHeight / 2f, hueThumbR);
+        // White thumbs; a grey rim appears only over an almost white spot of the square.
+        drawThumb(c, curS * w, (1 - curV) * svHeight, thumbR, Palette.nearWhite(getColor()));
+        drawThumb(c, curH * w, hueTop + hueHeight / 2f, hueThumbR, false);
     }
 
-    private void drawThumb(Canvas c, float x, float y, float r) {
+    private void drawThumb(Canvas c, float x, float y, float r, boolean rim) {
         c.drawCircle(x, y, r, thumbFill);
-        c.drawCircle(x, y, r, thumbBorder);
-        c.drawCircle(x, y, r + Gfx.dpf(getContext(), 1.5f), thumbRing);
+        if (rim) c.drawCircle(x, y, r, thumbRing);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

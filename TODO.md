@@ -105,3 +105,7 @@ Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) w
 - Not checked: smoothness on a real phone (two animated backgrounds during the settings slide), file tiles and active-transfer screens with the new corners, real transfer.
 - Next: owner tests on the phone, then merge pulse-2.2 into main.
 
+
+## 2.2.1-beta (2026-12-01)
+- White text/knobs on accent in dark theme, black rings removed. Sent to owner via smtg; dark settings checked on emulator.
+- Next: owner feedback, then merge pulse-2.2 into main.

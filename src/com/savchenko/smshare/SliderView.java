@@ -45,13 +45,15 @@ final class SliderView extends View implements Themed {
         rect.set(0, cy - half, x, cy + half);
         Shapes.draw(c, path, rect, Shapes.pill(rect), paint);
 
+        // Knob: plain white on dark; on light an accent knob with a white rim.
+        paint.setColor(0xFFFFFFFF);
         rect.set(x - r, cy - r, x + r, cy + r);
         Shapes.draw(c, path, rect, Shapes.pill(rect), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Gfx.dpf(getContext(), 2));
-        paint.setColor(palette.onAcc);
-        rect.inset(Gfx.dpf(getContext(), 2), Gfx.dpf(getContext(), 2));
-        Shapes.draw(c, path, rect, Shapes.pill(rect), paint);
+        if (palette.light) {
+            paint.setColor(palette.acc);
+            rect.inset(Gfx.dpf(getContext(), 2), Gfx.dpf(getContext(), 2));
+            Shapes.draw(c, path, rect, Shapes.pill(rect), paint);
+        }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

@@ -26,7 +26,7 @@ final class Palette {
     private Palette(int raw, int acc, boolean light, int[] c) {
         this.rawAcc = raw;
         this.acc = acc;
-        this.onAcc = luminance(acc) > 0.3 ? 0xFF14121C : Color.WHITE;
+        this.onAcc = nearWhite(acc) ? 0xFF14121C : Color.WHITE;
         this.light = light;
         bg = c[0]; fg = c[1]; fgDim = c[2]; fgMute = c[3];
         panelBg = c[4]; panelBd = c[5]; panelBgStrong = c[6];
@@ -44,6 +44,9 @@ final class Palette {
         for (int pct = 96; pct >= 0 && contrast(out, bg) < 3.0; pct -= 4) out = mix(color, towards, pct);
         return out;
     }
+
+    /** Only here would white on top stop being readable. */
+    static boolean nearWhite(int c) { return luminance(c) > 0.8; }
 
     private static double luminance(int c) {
         return 0.2126 * linear((c >> 16) & 0xFF) + 0.7152 * linear((c >> 8) & 0xFF) + 0.0722 * linear(c & 0xFF);

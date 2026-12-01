@@ -252,7 +252,7 @@ final class SettingsView extends FrameLayout {
         LinearLayout verRow = new LinearLayout(ctx);
         verRow.setOrientation(LinearLayout.HORIZONTAL);
         verRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView ver = smallTitle(ctx, "SM Share · 2.2.0-beta");
+        TextView ver = smallTitle(ctx, "SM Share · 2.2.1-beta");
         verRow.addView(ver, new LinearLayout.LayoutParams(0, -2, 1f));
         aboutVersionBadge = badge(ctx, "Актуальна", Color().ok);
         verRow.addView(aboutVersionBadge);
@@ -524,9 +524,19 @@ final class SettingsView extends FrameLayout {
             android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
             d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             d.setColor(SWATCHES[i]);
-            if (i == selectedSwatch) d.setStroke(Gfx.dp(getContext(), 3), Color().fg);
-            else d.setStroke(Gfx.dp(getContext(), 1), Color().withAlpha(Color().fg, 30));
-            v.setBackground(d);
+            if (i != selectedSwatch) {
+                v.setBackground(d);
+                continue;
+            }
+            // Selected: a white ring inside the swatch.
+            android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+            ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            ring.setStroke(Gfx.dp(getContext(), 3), 0xFFFFFFFF);
+            android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                    new android.graphics.drawable.Drawable[]{d, ring});
+            int in = Gfx.dp(getContext(), 3);
+            layers.setLayerInset(1, in, in, in, in);
+            v.setBackground(layers);
         }
     }
 
@@ -826,7 +836,7 @@ final class SettingsView extends FrameLayout {
             float inset = Gfx.dpf(getContext(), 2.5f);
             float r = h / 2f - inset;
             float cx = r + inset + (w - 2f * (r + inset)) * pos;
-            knobPaint.setColor(Palette.lerpColor(pal.light ? 0xFF6E6A80 : 0xFFD5D3E0, pal.onAcc, pos));
+            knobPaint.setColor(Palette.lerpColor(pal.light ? 0xFF6E6A80 : 0xFFFFFFFF, pal.onAcc, pos));
             knobRect.set(cx - r, h / 2f - r, cx + r, h / 2f + r);
             Shapes.draw(c, path, knobRect, Shapes.pill(knobRect), knobPaint);
         }
