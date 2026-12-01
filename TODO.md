@@ -108,4 +108,7 @@ Business logic files (`Share/Direct/Bt/Receiver/NdefHceService/ShareProvider`) w
 
 ## 2.2.1-beta (2026-12-01)
 - White text/knobs on accent in dark theme, black rings removed. Sent to owner via smtg; dark settings checked on emulator.
-- Next: owner feedback, then merge pulse-2.2 into main.
+- Owner tested and approved; merged into main.
+
+## 2.2.1 released (2026-12-01)
+- Stable GitHub release v2.2.1 (versionCode 10), same code as the tested 2.2.1-beta.

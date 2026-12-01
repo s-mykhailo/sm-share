@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.1 — 2026-12-01
+
+Changes since 2.0.1.
+
+- Send up to 30 files at once (Wi-Fi Direct, local network, Bluetooth, Share
+  menu). Receiving several files needs 2.1 or newer on both phones.
+- File grid with its own scrolling; the last tile detaches all files.
+- New background effects: matrix, bubbles, snow, leaves, rain, fireflies or off.
+- Corner settings: rounded or cut, from sharp to very round.
+- Settings slide over the main screen; swipe right to go back.
+- Larger interface and a stronger glass look.
+- Better contrast for custom accent colors, in both light and dark themes.
+- Fixes: light theme text and corners, the "+" button, slow return from
+  settings, page scrolling while picking a color.
+
 ## 2.2.1-beta — 2026-12-01
 
 Test build.
